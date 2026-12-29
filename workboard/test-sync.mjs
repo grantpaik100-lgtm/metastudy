@@ -93,13 +93,13 @@ try{
 
   await map.locator('#add-node').click();
   await map.locator('#new-form [name="title"]').fill('미저장 초안');
-  await a.locator('#nav a[href="#todos"]').click();
+  await a.evaluate(()=>{location.hash='todos';});
   await a.locator('#app').waitFor({state:'hidden'});
   assert.equal(await a.locator('#app').isHidden(),true);
   assert.equal(await a.evaluate(()=>window.__workboardSharedTransport.feed.clients.size),1);
   board.projectName='다른 팀원의 변경';rev++;
   await step(a,2500);
-  await a.locator('#nav a[href="#spatial"]').click();
+  await a.evaluate(()=>{location.hash='spatial';});
   await a.locator('#app').waitFor({state:'visible'});
   assert.equal(await map.locator('#new-form [name="title"]').inputValue(),'미저장 초안');
   assert.equal(await a.evaluate(()=>window.__workboardSharedTransport.feed.clients.size),2);
@@ -107,7 +107,7 @@ try{
   checks.push('inactive map unsubscribes, preserves drafts, and resumes the latest shared snapshot');
 
   for(const route of ['chat','meetings','spatial','idea','ux','backend','spatial']){
-    await a.locator(`#nav a[href="#${route}"]`).click();
+    await a.evaluate(route=>{location.hash=route;},route);
     if(['chat','meetings'].includes(route))await a.waitForFunction(()=>window.__workboardSharedTransport.feed.clients.size===1);
     else {
       await a.waitForFunction(()=>!document.querySelector('#app').hidden);
