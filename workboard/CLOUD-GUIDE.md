@@ -60,6 +60,9 @@ Bearer 토큰 방식의 클라이언트는 작업판의 **계정 · AI 연결**�
 |---|---|
 | `get_team_planning` | Phase/목표/일정·담당자·항목 버전 조회 |
 | `save_team_plan_item` | 일정/목표 생성·수정·보관. 전체 필드와 현재 버전으로 저장, AI 이력 기록 |
+| `list_team_notifications` | 알림을 켠 팀원, 최근 보내거나 예약한 알림 조회 |
+| `send_team_notification` | 요청한 내용을 팀원 폰으로 바로 보내거나 예약 |
+| `cancel_team_notification` | 본인이 예약한 알림 취소 |
 | `get_experiment_discussion` | 실험별 투표 집계·본인 선택·익명 의견 조회. 작성자 정보 없음 |
 | `create_experiment_poll` | 실험 투표 생성. 실제 투표·익명 의견 제출은 팀원이 웹에서 직접 진행 |
 | `get_workboard` | 네 면과 연결, 지정 항목·연결 관계·버전 조회. `includeScreens`로 기존 화면도 조회 |
@@ -141,7 +144,7 @@ AI에게 시작할 때 전달할 요청 예시:
 - 통화 연결, 녹음 업로드, 녹음 삭제 예정 알림은 이 중지 규칙과 별개로 계속 동작한다. 다른 브라우저 탭 사이의 조회는 아직 합치지 않는다.
 - 저장 직후에는 전체 상태를 다시 받아 같은 탭의 화면에 즉시 전달한다. 동시에 요청한 새로고침은 하나로 합친다.
 
-1. `cloud/schema.sql`, `cloud/meetings.sql`, `cloud/profiles.sql`, `cloud/planning.sql`, `cloud/schedule.sql`을 순서대로 대상 Supabase SQL 편집기에서 실행한다. 전용 테이블·함수·회의 파일 저장소만 생성/갱신한다.
+1. `cloud/schema.sql`, `cloud/meetings.sql`, `cloud/profiles.sql`, `cloud/planning.sql`, `cloud/schedule.sql`, `cloud/announcements.sql`을 순서대로 대상 Supabase SQL 편집기에서 실행한다. 전용 테이블·함수·회의 파일 저장소만 생성/갱신한다.
 2. `.env.example`을 `.env.local`로 복사하고 값을 로컬에서 입력한다.
 3. 최초에만 `node cloud/provision.mjs`로 세 계정과 보드를 만든다. 기존 계정/보드는 덮어쓰지 않는다.
 4. Vercel 프로젝트의 루트는 이 `workboard/` 디렉터리다. 서버용 환경변수는
@@ -200,3 +203,9 @@ CSRF, 동시 수정, 중복 요청, OAuth/PKCE/코드 재사용, 토큰 갱신·
 5. 각자 폰에서 회의 시간 탭의 **알림 켜기**와 **시험 알림**을 누른다. 아이폰은 iOS 16.4 이상에서 먼저 Safari의 **홈 화면에 추가**를 하고 그 아이콘으로 열어 로그인해야 한다.
 
 1번 전에 배포하면 회의 시간 탭만 저장소 오류를 표시하고, 2번 전에는 알림 켜기가 보이지 않는다. 나머지 화면은 그대로 동작한다.
+
+### 원할 때 보내는 알림
+
+할 일의 **알림** 탭에서 받는 사람과 내용을 적어 바로 보내거나 예약한다. AI 연결에서도 같은 기능을 쓸 수 있다.
+예약은 5분마다 확인하므로 최대 5분 늦을 수 있고, 1시간 넘게 밀린 알림은 보내지 않는다. 예약한 사람만 취소할 수 있다.
+이미 운영 중이면 배포 전에 `cloud/announcements.sql`을 Supabase SQL 편집기에서 실행한다.

@@ -92,7 +92,7 @@ export function createHandler({store,origin,env=process.env}={}) {
         if(method!=='POST') return json(res,405,{message:'Use POST for stateless Streamable HTTP'},{Allow:'POST'});
         const version=req.headers['mcp-protocol-version'];
         if(version&&!['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(version)) throw new HttpError(400,'Unsupported MCP protocol version');
-        const result=await handleMcp(await bodyOf(req),identity,store,meetings,planning);
+        const result=await handleMcp(await bodyOf(req),identity,store,meetings,planning,schedule);
         return json(res,result?200:202,result||undefined);
       }
       const initial=['/api/session','/api/password'].includes(path);
@@ -106,8 +106,9 @@ export function createHandler({store,origin,env=process.env}={}) {
         return json(res,200,await planning[planningWrites[path]](user,await bodyOf(req)));
       }
       if(path==='/api/schedule/availability'&&method==='GET')return json(res,200,await schedule.availability());
+      if(path==='/api/notify/list'&&method==='GET')return json(res,200,await schedule.announcements());
       if(path==='/api/push/config'&&method==='GET')return json(res,200,schedule.pushConfig());
-      const scheduleWrites={'/api/schedule/availability':'saveAvailability','/api/push/subscribe':'subscribe','/api/push/unsubscribe':'unsubscribe','/api/push/test':'test'};
+      const scheduleWrites={'/api/schedule/availability':'saveAvailability','/api/push/subscribe':'subscribe','/api/push/unsubscribe':'unsubscribe','/api/push/test':'test','/api/notify/send':'announce','/api/notify/cancel':'cancelAnnouncement'};
       if(method==='POST'&&scheduleWrites[path]){
         await auth.rate(`schedule:${user.id}:${path}`,path==='/api/push/test'?5:30,60);
         return json(res,200,await schedule[scheduleWrites[path]](user,await bodyOf(req)));
