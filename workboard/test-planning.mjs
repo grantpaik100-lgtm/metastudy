@@ -39,7 +39,7 @@ try{
  await a.locator(`[data-plan-id="${goal.id}"] [data-add-kind=task]`).click();await a.locator('#plan-form [name=title]').fill('질문지 준비');await a.locator('#plan-form [name=owner_id]').selectOption(users[1].id);await a.locator('#plan-form [name=due_date]').fill(today);await a.locator('#plan-form [name=due_time]').fill('17:00');await submit();
  items=(await json(a,'/api/planning/items')).data.items;let task=items.find(i=>i.kind==='task');assert.equal(task.parent_id,goal.id);assert.equal(task.owner_id,users[1].id);await b.getByRole('button',{name:'질문지 준비',exact:true}).waitFor({timeout:20000});
  // Editor drafts survive background refresh, and stale saves cannot overwrite.
- await a.getByRole('button',{name:'질문지 준비',exact:true}).click();await a.locator('#plan-form [name=notes]').fill('내가 작성 중인 초안');
+ await a.getByRole('button',{name:'질문지 준비',exact:true}).click();await a.locator('#task-sheet [data-edit-plan]').click();await a.locator('#plan-form [name=notes]').fill('내가 작성 중인 초안');
  const changed=await json(b,'/api/planning/save',{id:task.id,expectedVersion:task.version,item:{...task,notes:'다른 팀원의 변경'}});assert.equal(changed.status,200,JSON.stringify(changed.data));
  await a.waitForTimeout(7500);assert.equal(await a.locator('#plan-form [name=notes]').inputValue(),'내가 작성 중인 초안');await a.locator('#plan-form [type=submit]').click();await a.locator('#plan-edit-status').filter({hasText:'다른 사람이 먼저 수정'}).waitFor();assert(await a.locator('#plan-editor').isVisible());await a.locator('#plan-form [data-plan-close]').first().click();
  task=(await json(a,'/api/planning/items')).data.items.find(i=>i.id===task.id);assert.equal(task.notes,'다른 팀원의 변경');

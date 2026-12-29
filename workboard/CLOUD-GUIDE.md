@@ -60,6 +60,8 @@ Bearer 토큰 방식의 클라이언트는 작업판의 **계정 · AI 연결**�
 |---|---|
 | `get_team_planning` | Phase/목표/일정·담당자·항목 버전 조회 |
 | `save_team_plan_item` | 일정/목표 생성·수정·보관. 전체 필드와 현재 버전으로 저장, AI 이력 기록 |
+| `get_task_notes` | 할 일에 남긴 제안·막힘·답·결과물 조회 |
+| `add_task_note` | 할 일에 제안·막힘·답·결과물·고칠 점 남기기. 관련된 사람 폰으로 알림 |
 | `list_team_notifications` | 알림을 켠 팀원, 최근 보내거나 예약한 알림 조회 |
 | `send_team_notification` | 요청한 내용을 팀원 폰으로 바로 보내거나 예약 |
 | `cancel_team_notification` | 본인이 예약한 알림 취소 |
@@ -144,7 +146,7 @@ AI에게 시작할 때 전달할 요청 예시:
 - 통화 연결, 녹음 업로드, 녹음 삭제 예정 알림은 이 중지 규칙과 별개로 계속 동작한다. 다른 브라우저 탭 사이의 조회는 아직 합치지 않는다.
 - 저장 직후에는 전체 상태를 다시 받아 같은 탭의 화면에 즉시 전달한다. 동시에 요청한 새로고침은 하나로 합친다.
 
-1. `cloud/schema.sql`, `cloud/meetings.sql`, `cloud/profiles.sql`, `cloud/planning.sql`, `cloud/schedule.sql`, `cloud/announcements.sql`을 순서대로 대상 Supabase SQL 편집기에서 실행한다. 전용 테이블·함수·회의 파일 저장소만 생성/갱신한다.
+1. `cloud/schema.sql`, `cloud/meetings.sql`, `cloud/profiles.sql`, `cloud/planning.sql`, `cloud/schedule.sql`, `cloud/announcements.sql`, `cloud/tasks.sql`을 순서대로 대상 Supabase SQL 편집기에서 실행한다. 전용 테이블·함수·회의 파일 저장소만 생성/갱신한다.
 2. `.env.example`을 `.env.local`로 복사하고 값을 로컬에서 입력한다.
 3. 최초에만 `node cloud/provision.mjs`로 세 계정과 보드를 만든다. 기존 계정/보드는 덮어쓰지 않는다.
 4. Vercel 프로젝트의 루트는 이 `workboard/` 디렉터리다. 서버용 환경변수는
@@ -209,3 +211,10 @@ CSRF, 동시 수정, 중복 요청, OAuth/PKCE/코드 재사용, 토큰 갱신·
 할 일의 **알림** 탭에서 받는 사람과 내용을 적어 바로 보내거나 예약한다. AI 연결에서도 같은 기능을 쓸 수 있다.
 예약은 5분마다 확인하므로 최대 5분 늦을 수 있고, 1시간 넘게 밀린 알림은 보내지 않는다. 예약한 사람만 취소할 수 있다.
 이미 운영 중이면 배포 전에 `cloud/announcements.sql`을 Supabase SQL 편집기에서 실행한다.
+
+### 일 맡기고 확인하기
+
+맡기는 사람은 할 일에 왜 하는지, 끝의 기준, 담당자, 마감일을 적는다. 담당자가 정해지면 그 사람 폰으로 알림이 간다.
+맡은 사람은 할 일을 열어 제안, 막힘, 결과물 링크를 남긴다. 맡긴 사람은 결과물을 기준과 비교해 완료하거나 고칠 점을 남긴다.
+폰에서는 **내 할 일**이, 컴퓨터에서는 **전체**가 먼저 열린다. 남긴 글은 이력으로 남으며 고치거나 지울 수 없다.
+이미 운영 중이면 **배포 전에** `cloud/tasks.sql`을 실행한다. 먼저 배포하면 왜와 끝의 기준이 저장되지 않는다. `planning.sql`을 다시 실행했다면 `tasks.sql`도 다시 실행한다.

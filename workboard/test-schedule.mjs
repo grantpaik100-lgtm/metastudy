@@ -16,7 +16,7 @@ import {assets,mime} from './cloud/assets.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
 const people=['가','나','다'].map((n,i)=>({id:`00000000-0000-4000-8000-00000000000${i+1}`,username:'검증 '+n}));
 const board=normalizeBoard(JSON.parse(await readFile(new URL('study-spatial-seed.json',import.meta.url),'utf8'))),checks=[],errors=[];
-const db={members:people,profiles:[],availability:[],push_subscriptions:[],push_sent:[],announcements:[],plan_items:[],chat:[]};
+const db={members:people,profiles:[],availability:[],push_subscriptions:[],push_sent:[],announcements:[],plan_items:[],plan_notes:[],chat:[]};
 const test=(row,k,v)=>v==='is.null'?row[k]==null:v.startsWith('eq.')?String(row[k])===v.slice(3):v.startsWith('in.(')?v.slice(4,-1).split(',').includes(String(row[k])):v.startsWith('gte.')?row[k]>=v.slice(4):v.startsWith('lte.')?row[k]<=v.slice(4):v.startsWith('lt.')?row[k]<v.slice(3):true;
 const matches=(row,q)=>Object.entries(q).every(([k,v])=>['order','limit','select','enabled'].includes(k)||test(row,k,v));
 const rows=async(n,q={})=>db[n].filter(r=>matches(r,q)).map(r=>({...r}));

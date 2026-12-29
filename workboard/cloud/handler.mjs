@@ -30,8 +30,8 @@ export function createHandler({store,origin,env=process.env}={}) {
   const auth=createAuth(store,origin),resource=auth.resource;
   const meetings=createMeetings(store,env);
   const profiles=createProfiles(store);
-  const planning=createPlanning(store);
   const schedule=createSchedule(store,{env,origin});
+  const planning=createPlanning(store,{tell:schedule.tell});
   const metadata={resource,authorization_servers:[origin],scopes_supported:SCOPES,resource_name:'StudyMeta 공동 작업판',bearer_methods_supported:['header']};
   const oauth={issuer:origin,authorization_endpoint:`${origin}/oauth/authorize`,token_endpoint:`${origin}/oauth/token`,
     registration_endpoint:`${origin}/oauth/register`,revocation_endpoint:`${origin}/oauth/revoke`,
@@ -99,8 +99,9 @@ export function createHandler({store,origin,env=process.env}={}) {
       const {user,session}=await auth.authenticate(req,{initial});
       if(path==='/api/planning/items'&&method==='GET')return json(res,200,await planning.list());
       if(path==='/api/planning/history'&&method==='GET')return json(res,200,await planning.history(url.searchParams.get('id')));
+      if(path==='/api/planning/notes'&&method==='GET')return json(res,200,await planning.notes(url.searchParams.get('item')));
       if(path==='/api/lab/discussion'&&method==='GET')return json(res,200,await planning.discussion(user,url.searchParams.get('experiment')));
-      const planningWrites={'/api/planning/save':'save','/api/lab/poll':'createPoll','/api/lab/vote':'vote','/api/lab/close':'closePoll','/api/lab/feedback':'feedback'};
+      const planningWrites={'/api/planning/save':'save','/api/planning/note':'note','/api/lab/poll':'createPoll','/api/lab/vote':'vote','/api/lab/close':'closePoll','/api/lab/feedback':'feedback'};
       if(method==='POST'&&planningWrites[path]){
         await auth.rate(`planning:${user.id}:${path}`,path==='/api/lab/feedback'?10:60,60);
         return json(res,200,await planning[planningWrites[path]](user,await bodyOf(req)));
