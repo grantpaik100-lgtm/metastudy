@@ -3,7 +3,7 @@ import {identity} from './transport.js';
 import {teamApi} from './team-api.js';
 import {escapeProfile as esc} from './profiles.js';
 import {koreaToday} from './planning-dates.js';
-import {pushState,pushOn,pushOff,pushTest} from './push-client.js';
+import {pushState,pushCard,pushAction} from './push-client.js';
 const days=[1,2,3,4,5,6,0],names='일월화수목금토',clock=h=>String(h).padStart(2,'0')+':00',hours=()=>Array.from({length:last-first+1},(_,i)=>first+i);
 const weekday=date=>new Date(date).getUTCDay();
 let root,context,members=[],first=9,last=23,draft=null,view='mine',push='',pick=null,paint=null;
@@ -21,10 +21,6 @@ export function showMeetingTime(element,options){
 }
 async function refresh(){const data=await teamApi('schedule/availability'),keep=dirty();members=data.members;first=data.firstHour;last=data.lastHour;if(!keep)draft=new Set(mine()?.slots||[]);draw();}
 const active=()=>root?.querySelector('.time-space');
-function pushCard(){
- const text={on:'이 기기로 알림을 받고 있어요. 회의 30분 전, 그리고 평일 밤 9시 30분에 두 줄을 아직 안 썼을 때 보내요.',off:'회의 30분 전, 그리고 평일 밤 9시 30분에 두 줄을 아직 안 썼을 때 알려드려요.',install:'아이폰은 먼저 Safari의 공유 버튼에서 “홈 화면에 추가”를 눌러주세요. 새로 생긴 아이콘으로 열고 로그인하면 여기서 알림을 켤 수 있어요.',blocked:'알림이 차단되어 있어요. 기기나 브라우저 설정에서 이 사이트의 알림을 허용해주세요.',unsupported:'이 브라우저는 알림을 지원하지 않아요. 안드로이드는 Chrome이나 삼성 인터넷에서 열어주세요.',unready:'알림 설정이 아직 끝나지 않았어요.'}[push];
- return text?`<section class="push-card" data-state="${push}"><div><h2>폰으로 알림 받기</h2><p>${text}</p></div>${push==='off'?'<button class="primary-button" data-push="on">알림 켜기</button>':push==='on'?'<div class="push-actions"><button data-push="test">시험 알림</button><button data-push="off">끄기</button></div>':''}</section>`:'';
-}
 function grid(){
  const total=answered().length;
  const cell=(d,h)=>{const slot=d*24+h,label=`${names[d]}요일 ${clock(h)}`;
@@ -40,7 +36,7 @@ function choices(){
 }
 function draw(){
  if(!root||!context.visible())return;const waiting=members.filter(m=>!m.slots);
- root.innerHTML=`<div class="time-space">${pushCard()}<div class="time-head"><div class="plan-tabs"><button data-time-view="mine" aria-pressed="${view==='mine'}">내 시간 적기</button><button data-time-view="team" aria-pressed="${view==='team'}">겹치는 시간 보기</button></div><p class="plan-help">${view==='mine'?'매주 회의할 수 있는 시간을 모두 눌러주세요. 한 칸은 1시간, 한국 시간이에요.':`숫자는 그 시간에 되는 사람 수예요. 진한 칸은 적은 사람 모두가 돼요.`}</p></div>${grid()}${view==='mine'?`<div class="time-save"><button data-time-clear ${draft?.size?'':'disabled'}>모두 지우기</button><button class="primary-button" data-time-save ${members.length&&(dirty()||!mine()?.slots)?'':'disabled'}>내 시간 저장</button></div>`:''}<p class="time-people">${members.length?waiting.length?`아직 안 적은 사람: ${waiting.map(m=>esc(m.name)).join(', ')}`:'모두 시간을 적었어요.':''}</p>${view==='team'?`<section class="time-choices"><h2>회의 시각 정하기</h2>${waiting.length&&answered().length?`<p class="plan-help">${waiting.length}명이 아직 안 적어서, 지금 보이는 시간은 바뀔 수 있어요.</p>`:''}${choices()}</section>`:''}</div>`;
+ root.innerHTML=`<div class="time-space">${pushCard(push)}<div class="time-head"><div class="plan-tabs"><button data-time-view="mine" aria-pressed="${view==='mine'}">내 시간 적기</button><button data-time-view="team" aria-pressed="${view==='team'}">겹치는 시간 보기</button></div><p class="plan-help">${view==='mine'?'매주 회의할 수 있는 시간을 모두 눌러주세요. 한 칸은 1시간, 한국 시간이에요.':`숫자는 그 시간에 되는 사람 수예요. 진한 칸은 적은 사람 모두가 돼요.`}</p></div>${grid()}${view==='mine'?`<div class="time-save"><button data-time-clear ${draft?.size?'':'disabled'}>모두 지우기</button><button class="primary-button" data-time-save ${members.length&&(dirty()||!mine()?.slots)?'':'disabled'}>내 시간 저장</button></div>`:''}<p class="time-people">${members.length?waiting.length?`아직 안 적은 사람: ${waiting.map(m=>esc(m.name)).join(', ')}`:'모두 시간을 적었어요.':''}</p>${view==='team'?`<section class="time-choices"><h2>회의 시각 정하기</h2>${waiting.length&&answered().length?`<p class="plan-help">${waiting.length}명이 아직 안 적어서, 지금 보이는 시간은 바뀔 수 있어요.</p>`:''}${choices()}</section>`:''}</div>`;
 }
 function toggle(slot,on){on?draft.add(slot):draft.delete(slot);const cell=root.querySelector(`[data-slot="${slot}"]`);cell?.setAttribute('aria-pressed',String(on));const save=root.querySelector('[data-time-save]'),clear=root.querySelector('[data-time-clear]');if(save)save.disabled=!members.length||!(dirty()||!mine()?.slots);if(clear)clear.disabled=!draft.size;}
 // Mouse drags paint; touch keeps scrolling the page and toggles by tap.
@@ -62,6 +58,6 @@ async function click(e){
    finally{await context.reload();context.status(count===ids.length?`회의 ${count}개를 ${time}로 정했어요. 일정 달력에도 반영됐어요.`:`회의 ${ids.length}개 중 ${count}개만 저장했어요. 다시 확정해주세요.`);}
    draw();
   }
-  if(b.dataset.push){if(b.dataset.push==='on')await pushOn();if(b.dataset.push==='off')await pushOff();if(b.dataset.push==='test'){await pushTest();context.status('시험 알림을 보냈어요.');}else{push=await pushState();draw();}}
+  if(b.dataset.push){const message=await pushAction(b.dataset.push);if(message)context.status(message);push=await pushState();draw();}
  }catch(error){context.status(error.message);}finally{b.disabled=false;}
 }

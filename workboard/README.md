@@ -55,6 +55,7 @@ AI에게 작업판 **디자인이나 기능 자체**를 고치게 하려면 이 
 - `meeting-time.js` — 팀원별 가능한 시간, 겹치는 시간, 회의 시각 확정 / `team-api.js` — 화면 공용 요청
 - `push-client.js` / `sw.js` / `manifest.webmanifest` / `icon-192.png` / `icon-512.png` — 폰 알림 켜기와 홈 화면 앱 정보
 - `cloud/schedule.mjs` / `cloud/push.mjs` / `cloud/schedule.sql` — 가능 시간 저장, 회의·두 줄 알림, 웹 푸시 암호화
+- `team-notify.js` / `cloud/announcements.sql` — 원할 때 보내거나 예약하는 팀 알림
 - `cloud/schedule-cron.sql` / `cloud/create-vapid.mjs` — 5분 예약 실행 설정, 알림 키 생성
 - `test-schedule.mjs` — 운영 DB와 푸시 서비스 없이 시간표·알림 조건·암호화·모바일 화면 검증
 - `test-checkin.mjs` — 운영 DB 없이 하루 두 줄 체크인의 저장·날짜 판정·답글·모바일 화면 검증

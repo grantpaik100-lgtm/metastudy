@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {createHandler} from './cloud/handler.mjs';
 import {createSchedule,cleanSlots} from './cloud/schedule.mjs';
 import {createVapid,encrypt,validEndpoint,vapidHeader} from './cloud/push.mjs';
+import {handleMcp} from './cloud/mcp.mjs';
 import {createPlanning} from './cloud/planning.mjs';
 import {normalizeBoard} from './board-ops.js';
 import {koreaToday} from './planning-dates.js';
@@ -15,12 +16,13 @@ import {assets,mime} from './cloud/assets.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
 const people=['가','나','다'].map((n,i)=>({id:`00000000-0000-4000-8000-00000000000${i+1}`,username:'검증 '+n}));
 const board=normalizeBoard(JSON.parse(await readFile(new URL('study-spatial-seed.json',import.meta.url),'utf8'))),checks=[],errors=[];
-const db={members:people,profiles:[],availability:[],push_subscriptions:[],push_sent:[],plan_items:[],chat:[]};
-const test=(row,k,v)=>v==='is.null'?row[k]==null:v.startsWith('eq.')?String(row[k])===v.slice(3):v.startsWith('in.(')?v.slice(4,-1).split(',').includes(String(row[k])):v.startsWith('gte.')?row[k]>=v.slice(4):v.startsWith('lt.')?row[k]<v.slice(3):true;
+const db={members:people,profiles:[],availability:[],push_subscriptions:[],push_sent:[],announcements:[],plan_items:[],chat:[]};
+const test=(row,k,v)=>v==='is.null'?row[k]==null:v.startsWith('eq.')?String(row[k])===v.slice(3):v.startsWith('in.(')?v.slice(4,-1).split(',').includes(String(row[k])):v.startsWith('gte.')?row[k]>=v.slice(4):v.startsWith('lte.')?row[k]<=v.slice(4):v.startsWith('lt.')?row[k]<v.slice(3):true;
 const matches=(row,q)=>Object.entries(q).every(([k,v])=>['order','limit','select','enabled'].includes(k)||test(row,k,v));
 const rows=async(n,q={})=>db[n].filter(r=>matches(r,q)).map(r=>({...r}));
 const store={boardId:'test',rows,first:async(n,q)=>(await rows(n,q))[0]||null,
  remove:async(n,q)=>{db[n]=db[n].filter(r=>!matches(r,q));},
+ patch:async(n,q,body)=>db[n].filter(r=>matches(r,q)).map(r=>({...Object.assign(r,body)})),
  rest:async(n,q,{body,prefer=''})=>{const t=db[n.replace('workboard_','')],keys=q.on_conflict.split(','),old=t.find(r=>keys.every(k=>r[k]===body[k]));if(old){if(prefer.includes('ignore'))return [];Object.assign(old,body);return [old];}const row={created_at:new Date().toISOString(),...body};t.push(row);return [row];},
  rpc:async(_n,p)=>{const old=db.plan_items.find(i=>i.id===p.p_id);if((old?.version||0)!==p.p_version)return {error:'conflict'};const item={...old,...p.p_value,id:p.p_id,board_id:'test',version:p.p_version+1};if(old)Object.assign(old,item);else db.plan_items.push(item);return {item};}};
 const keys=createVapid(),env={VAPID_PUBLIC_KEY:keys.publicKey,VAPID_PRIVATE_KEY:keys.privateKey,CRON_SECRET:'cron-test',SUPABASE_URL:'http://127.0.0.1:9',SUPABASE_SERVICE_ROLE_KEY:'x'};
@@ -42,6 +44,9 @@ const server=http.createServer(async(req,res)=>{
   if(path==='/api/planning/items')return json(await planning.list());
   if(path==='/api/planning/save')return json(await planning.save(user,body));
   if(path==='/api/schedule/availability')return json(body?await service.saveAvailability(user,body):await service.availability());
+  if(path==='/api/notify/list')return json(await service.announcements());
+  if(path==='/api/notify/send')return json(await service.announce(user,body));
+  if(path==='/api/notify/cancel')return json(await service.cancelAnnouncement(user,body));
   if(path==='/api/push/config')return json(service.pushConfig());
   if(path.startsWith('/api/'))return json({message:'unexpected '+path},404);
   const file=path==='/'?'index.html':path.slice(1);if(!assets.includes(file)){res.writeHead(404);return res.end();}
@@ -71,6 +76,20 @@ try{
  const late=meeting('2027-01-06',{start_time:'00:10'});db.plan_items.push(late);reply=()=>201;sends=[];await service.run(at('2027-01-05','23:45'));assert.equal(sends.length,2);checks.push('자정을 넘는 회의도 알림');
  const handler=createHandler({store,origin:'https://board.example',env}),call=async headers=>{let status;await handler({method:'GET',url:'/api/reminders/run',headers,socket:{}},{writeHead:s=>{status=s;},end(){}});return status;};
  assert.equal(await call({}),401);assert.equal(await call({authorization:'Bearer wrong'}),401);checks.push('예약 주소는 비밀값 없이는 거절');
+ // Messages teammates send themselves.
+ db.push_subscriptions=[];await service.subscribe(people[0],{subscription:device(0)});await service.subscribe(people[1],{subscription:device(1)});sends=[];
+ const now=at('2027-01-06','12:00'),first=randomUUID(),say=(extra={},clock=now)=>service.announce(people[0],{id:randomUUID(),message:'회의 시작해요',...extra},'web',clock);
+ assert.deepEqual((await say({id:first})).result,{[people[0].id]:'sent',[people[1].id]:'sent',[people[2].id]:'no_device'});assert((await say({id:first})).duplicate);assert.equal(sends.length,2);
+ await assert.rejects(say({id:first,message:'다른 내용'}));await assert.rejects(service.announce(people[1],{id:first,message:'회의 시작해요'},'web',now));
+ for(const bad of [{message:' '},{message:'가'.repeat(201)},{recipientIds:[]},{recipientIds:[randomUUID()]},{sendAt:'2027-01-06T11:00:00+09:00'},{sendAt:'2027-01-07T11:00:00'},{sendAt:'2028-01-07T11:00:00+09:00'},{id:'x'}])await assert.rejects(say(bad),e=>e.status===400,JSON.stringify(bad));checks.push('직접 보내는 알림: 바로 보내기·재시도해도 한 번·알림 안 켠 사람 표시·잘못된 값 거절');
+ sends=[];const soon={sendAt:'2027-01-06T12:30:00+09:00',recipientIds:[people[1].id]},booked=await say(soon),dropped=await say(soon);await assert.rejects(service.cancelAnnouncement(people[1],{id:dropped.id}));await service.cancelAnnouncement(people[0],{id:dropped.id});
+ await service.run(at('2027-01-06','12:29'));assert.equal(sends.length,0);await Promise.all([service.run(at('2027-01-06','12:30')),service.run(at('2027-01-06','12:30'))]);assert.equal(sends.length,1);assert(sends[0].url.endsWith('1'));await assert.rejects(service.cancelAnnouncement(people[0],{id:booked.id}));
+ const stale=await say(soon,now+60000);await service.run(at('2027-01-06','14:00'));assert.equal(db.announcements.find(a=>a.id===stale.id).status,'missed');assert.equal(sends.length,1);checks.push('예약: 정한 사람에게 한 번만·취소는 예약한 사람만·오래 밀리면 보내지 않음');
+ db.announcements=[];for(let n=0;n<10;n++)await say({},now+n);await assert.rejects(say({},now+20),e=>e.status===429);checks.push('1분에 10개까지만');
+ const mcp=(name,args,scope='workboard:read workboard:write')=>handleMcp({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},{user:people[0],session:{scope}},store,null,null,service);
+ db.announcements=[];assert((await mcp('send_team_notification',{id:randomUUID(),message:'AI로 보냄'},'workboard:read')).result.isError);assert.equal((await mcp('send_team_notification',{id:randomUUID(),message:'AI로 보냄',recipientIds:[people[1].id]})).result.structuredContent.result[people[1].id],'sent');assert.equal((await mcp('list_team_notifications',{})).result.structuredContent.items[0].channel,'mcp');checks.push('AI 연결로 보내기·읽기 권한만으로는 거절');
+ const broken=createSchedule({...store,rows:async(n,q)=>{if(n==='announcements'){const {HttpError}=await import('./cloud/store.mjs');throw new HttpError(503,'x');}return rows(n,q);}},{env,origin:'https://board.example',request});assert.equal((await broken.run(at('2027-01-06','12:00'))).announced,null);checks.push('새 테이블이 없어도 기존 회의·두 줄 알림은 동작');
+ db.announcements=[];
  // Screens, with meetings on the next two Mondays.
  const today=koreaToday(),monday=n=>{const d=new Date(today);d.setUTCDate(d.getUTCDate()+((8-d.getUTCDay())%7||7)+7*n);return d.toISOString().slice(0,10);};
  db.plan_items=[meeting(monday(0)),meeting(monday(1)),meeting(monday(0),{title:'창업 상담',category:'startup'})];db.availability=[];
@@ -85,7 +104,9 @@ try{
  await a.locator('[data-pick="45"]').click();await a.screenshot({path:fileURLToPath(new URL('schedule-team.png',out)),fullPage:true});await a.locator('[data-confirm]').click();await a.getByText('회의 2개를 21:00로 정했어요',{exact:false}).waitFor();
  assert.deepEqual(db.plan_items.map(i=>i.start_time),['21:00','21:00',null]);assert.equal(db.plan_items[0].notes,'할 일 정하기');checks.push('확정하면 앞으로 남은 팀 회의에만 시각 저장');
  await a.locator('[data-plan-tab=calendar]').click();await a.locator('#plan-add').waitFor();
- const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true},m=await open(2,phone);await m.locator(slot(1,21)).tap();await m.locator(slot(1,22)).tap();assert.equal(await m.locator('[data-slot][aria-pressed=true]').count(),2);assert(await m.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await m.screenshot({path:fileURLToPath(new URL('schedule-mobile.png',out)),fullPage:true});checks.push('모바일에서 눌러 적기·가로 넘침 없음');
+ await a.locator('[data-plan-tab=notify]').click();await a.locator('#notify-message').fill('6시 30분에 <b>회의</b> 시작해요');await a.locator('#notify-form [value="'+people[2].id+'"]').uncheck();await a.locator('#notify-form [type=submit]').click();await a.getByText('2명에게 보냈어요.').waitFor();await a.getByText('6시 30분에 <b>회의</b> 시작해요').waitFor();
+ await a.locator('[name=when][value=later]').check();await a.locator('#notify-message').fill('내일 자료 가져와 주세요');await a.locator('#notify-form [name=date]').fill(monday(0));await a.locator('#notify-form [name=time]').fill('18:00');await a.screenshot({path:fileURLToPath(new URL('notify.png',out)),fullPage:true});await a.locator('#notify-form [type=submit]').click();await a.locator('[data-notify-cancel]').click();await a.getByText('예약을 취소했어요.').waitFor();assert.equal(new Date(db.announcements[1].send_at).toISOString(),monday(0)+'T09:00:00.000Z');assert.equal(db.announcements[1].status,'cancelled');checks.push('알림 화면에서 보내기·예약·취소');
+ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true},m=await open(2,phone);await m.locator(slot(1,21)).tap();await m.locator(slot(1,22)).tap();assert.equal(await m.locator('[data-slot][aria-pressed=true]').count(),2);assert(await m.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await m.screenshot({path:fileURLToPath(new URL('schedule-mobile.png',out)),fullPage:true});await m.locator('[data-plan-tab=notify]').tap();await m.locator('#notify-form [type=submit]:enabled').waitFor();assert(await m.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await m.screenshot({path:fileURLToPath(new URL('notify-mobile.png',out)),fullPage:true});checks.push('모바일에서 눌러 적기·가로 넘침 없음');
  const i=await open(2,{...phone,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'});await i.locator('.push-card[data-state=install]').waitFor();checks.push('아이폰에는 홈 화면 추가 안내');
  await a.evaluate(()=>navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready));const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();for(const icon of manifest.icons)assert.equal((await fetch(origin+icon.src)).status,200);checks.push('서비스 워커 등록·앱 정보와 아이콘 제공');
  assert.deepEqual(errors,[]);console.log(checks.map(c=>'✓ '+c).join('\n'));
