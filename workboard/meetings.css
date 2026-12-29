@@ -6,3 +6,10 @@
 
 #delete-meeting{color:#a8463b;border-color:#e8c1b9;background:#fff8f6}
 #delete-meeting:hover{background:#fdeeea}
+
+.checkin-today{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.checkin-today[hidden],.checkin-form[hidden]{display:none}
+.checkin-person{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border:1px solid #dedbe9;border-radius:999px;font-size:13px;color:#77738d}
+.checkin-person[data-done=true]{color:#24613f;border-color:#b9dcc7;background:#f1faf4}
+.checkin-form{display:grid;gap:12px}.checkin-form label{display:grid;gap:6px;font-size:13px}
+.checkin-form input{width:100%;min-width:0;box-sizing:border-box;padding:12px;border:1px solid #dedbe9;border-radius:10px;font:inherit}
+@media(max-width:640px){.meeting-space{padding-bottom:96px}}

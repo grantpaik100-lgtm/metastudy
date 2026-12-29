@@ -52,6 +52,7 @@ AI에게 작업판 **디자인이나 기능 자체**를 고치게 하려면 이 
 - `cloud/planning.mjs` / `cloud/planning.sql` — 별도 저장소·버전 검사·투표 잠금·작성자 없는 의견 저장
 - `test-planning.mjs` — 세 계정 일정·투표·익명성·MCP·모바일 검증
 
+- `test-checkin.mjs` — 운영 DB 없이 하루 두 줄 체크인의 저장·날짜 판정·답글·모바일 화면 검증
 - `profiles.js` / `profile-editor.js` / `profiles.css` — 표시 이름·사진·캐릭터 이미지 등록과 팀 화면 반영
 - `companion.js` — 개인 캐릭터의 떠 있는 표시·드래그·키보드 이동·숨김
 - `virtual-room.js` / `virtual-room.css` — CSS 3D 숲속 모닥불 회의 공간(끌어서 둘러보기·전체 화면): 통나무 좌석·마이크 상태·빔프로젝터 스크린에 실제 화면공유

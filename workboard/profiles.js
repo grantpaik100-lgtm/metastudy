@@ -2,6 +2,7 @@ import {cloud,identity,apiFetch} from './transport.js';
 export const profileEvents=new EventTarget();
 let profiles=new Map(),loading;
 export const profileFor=(id,fallback='팀원')=>profiles.get(id)||{userId:id,displayName:fallback,photoUrl:null,characterUrl:null,companionEnabled:true};
+export const teamProfiles=()=>[...profiles.values()];
 export const escapeProfile=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function avatarMarkup(id,fallback){const p=profileFor(id,fallback);return p.photoUrl?`<img class="profile-photo" src="${escapeProfile(p.photoUrl)}" alt="">`:escapeProfile([...p.displayName][0]||'?');}
 export async function refreshProfiles(){
