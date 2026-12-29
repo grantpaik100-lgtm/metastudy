@@ -2,7 +2,7 @@
 import {teamApi} from './team-api.js';
 import {escapeProfile as esc} from './profiles.js';
 import {ASK as ask} from './task-state.js';
-const claude=text=>'https://claude.ai/new?q='+encodeURIComponent(text);
+export const claude=text=>'https://claude.ai/new?q='+encodeURIComponent(text);
 export const askAbout=item=>claude(`스터디메타 워크스페이스에서 내 할 일 "${item.title}"(id: ${item.id})을 같이 하자. 왜 하는지와 끝의 기준을 먼저 읽고 시작해줘. 끝나면 기준에 맞는지 같이 확인한 뒤 결과를 워크스페이스에 올려줘.`);
 let linked=null,address='',shown='';
 export const aiLinked=()=>linked===true;
