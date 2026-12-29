@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './store.mjs';
-export const CHANNELS=['일반','기획','개발','피드백'];
+export const CHANNELS=['일반','기획','개발','피드백','체크인'];
 const DAY=86400000, BUCKET='workboard-meetings';
 const uuid=value=>{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value||''))throw new HttpError(400,'항목 ID를 확인해주세요.');return value;};
 const text=(value,max,required=false)=>{if(typeof value!=='string'||value.length>max||(required&&!value.trim()))throw new HttpError(400,'입력한 내용의 길이와 형식을 확인해주세요.');return value.trim();};
