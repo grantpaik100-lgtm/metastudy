@@ -6,6 +6,7 @@ import { cloud, identity, apiFetch, connectEvents, refreshBoard, setEmbeddedBoar
 import { showMeetings, hideMeetings, startMeetingNotices } from './meetings.js';
 import {profileFor,profileEvents,avatarMarkup} from './profiles.js';
 import {showPlanning,hidePlanning} from './team-planning.js';
+import {drawNavigation} from './navigation.js';
 import './lab-discussion.js';
 profileEvents.addEventListener('change',()=>{if(document.querySelector('#collab-presence'))renderPresence();});
 
@@ -15,7 +16,7 @@ const MIGRATED_KEY = "workboard-collab-migrated";
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const id = () => globalThis.crypto?.randomUUID?.() || `id-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const routeNames = { home: "작업판", todos: "할 일", lab: "실험실", wireframe: "와이어프레임", flow: "흐름도", prototype: "목업 · 프로토타입", spatial: "구현 관계 지도", idea: "기획·아이디어", ux: "UI/UX", mcp: "MCP", backend: "백엔드", chat:'채팅', meetings:'음성회의' };
+const routeNames = { today: "오늘", home: "소개", todos: "할 일", lab: "실험실", wireframe: "와이어프레임", flow: "흐름도", prototype: "목업 · 프로토타입", spatial: "구현 관계 지도", idea: "기획·아이디어", ux: "UI/UX", mcp: "MCP", backend: "백엔드", chat:'채팅', meetings:'음성회의' };
 const routeIcons = { home: "⌂", todos: "☷", lab: "⌁", wireframe: "▦", flow: "⑂", prototype: "▶", spatial: "◇", idea: "↳", ux: "↳", mcp: "↳", backend: "↳", chat:'#', meetings:'◉' };
 const storage = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -258,14 +259,13 @@ function toast(message) {
 }
 function currentRoute() {
   const route = location.hash.replace(/^#/, "").split("/")[0];
-  return routeNames[route] ? route : "home";
+  return routeNames[route] ? route : cloud ? "today" : "home";
 }
 function nav() {
-  const active = currentRoute();
-  $("#nav").innerHTML = Object.entries(routeNames).map(([route, label]) => `${route==='chat'?'<div class="meeting-nav-label">회의</div>':''}<a href="#${route}" class="nav-item ${["idea","ux","mcp","backend"].includes(route)?"nav-subitem":""} ${active === route ? "active" : ""}" ${active === route ? 'aria-current="page"' : ""}><span class="nav-icon">${routeIcons[route]}</span><span>${label}</span>${route === "home" ? "" : '<span class="nav-arrow">↗</span>'}</a>`).join("");
+  const section = drawNavigation($("#nav"), $("#subnav"), location.hash || "#" + currentRoute());
   $("#project-breadcrumb").textContent = state.projectName;
-  $("#page-breadcrumb").textContent = routeNames[active];
-  document.title = `${routeNames[active]} · ${state.projectName}`;
+  $("#page-breadcrumb").textContent = section;
+  document.title = `${section} · 스터디메타 워크스페이스`;
 }
 function pageHeader(kicker, title, text, button = "") {
   return `<div class="page-intro"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${text}</p></div>${button}</div>`;
@@ -372,6 +372,8 @@ function render() {
   nav();
   const route = currentRoute();
   setEmbeddedBoardActive($('#spatial-frame'),ready&&['spatial','idea','ux','mcp','backend'].includes(route));
+  if(ready&&location.hash==='#todos/mine'){location.replace('#today');return;}
+  if(ready&&route==='today'){$('#app').hidden=true;hideMeetings();showPlanning('today');return;}
   if(ready&&route==='todos'){$('#app').hidden=true;hideMeetings();showPlanning(location.hash.split('/')[1]);return;}
   hidePlanning();
   if(ready&&['chat','meetings'].includes(route)){$('#app').hidden=true;showMeetings(route,location.hash.split('/')[1]);return;}
@@ -537,10 +539,11 @@ document.addEventListener("click", (event) => {
   if (action === "zoom-fit") fitScale();
   if (action === "ai-guide") { location.hash = "#home"; setTimeout(() => $("#ai-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }
 });
+document.addEventListener("click", (event) => { const menu = $(".more-menu"); if (menu?.open && !event.target.closest(".more-menu summary")) menu.open = false; });
 $("#editor-form").addEventListener("submit", submitEditor);
 $("#editor").addEventListener("close", () => { editContext = null; if (collab.editing) setEditing(null); }); // Esc로 닫아도 편집 중 표시를 지운다.
 $("#import-file").addEventListener("change", (event) => { if (event.target.files[0]) importData(event.target.files[0]); });
-window.addEventListener("hashchange", () => { render(); $("#app").focus(); });
+window.addEventListener("hashchange", () => { render(); $("#app").focus({ preventScroll: true }); if (currentRoute() !== "chat") scrollTo({ top: 0, behavior: "instant" }); });
 startMeetingNotices();
 
 document.addEventListener("wheel", (event) => {

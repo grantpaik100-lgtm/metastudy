@@ -57,6 +57,8 @@ AI에게 작업판 **디자인이나 기능 자체**를 고치게 하려면 이 
 - `cloud/schedule.mjs` / `cloud/push.mjs` / `cloud/schedule.sql` — 가능 시간 저장, 회의·두 줄 알림, 웹 푸시 암호화
 - `team-notify.js` / `cloud/announcements.sql` — 원할 때 보내거나 예약하는 팀 알림
 - `team-tasks.js` / `cloud/tasks.sql` — 내 할 일 화면, 왜·끝의 기준, 제안·막힘·결과물 기록
+- `navigation.js` / `shell.css` — 다섯 메뉴와 하위 탭, 폰 아래 메뉴, 공통 틀 디자인
+- `today.js` — 첫 화면: 내 할 일, 오늘 일정, 매일 두 줄
 - `cloud/schedule-cron.sql` / `cloud/create-vapid.mjs` — 5분 예약 실행 설정, 알림 키 생성
 - `test-schedule.mjs` — 운영 DB와 푸시 서비스 없이 시간표·알림 조건·암호화·모바일 화면 검증
 - `test-checkin.mjs` — 운영 DB 없이 하루 두 줄 체크인의 저장·날짜 판정·답글·모바일 화면 검증
