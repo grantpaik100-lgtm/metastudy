@@ -141,7 +141,7 @@ AI에게 시작할 때 전달할 요청 예시:
 - 통화 연결, 녹음 업로드, 녹음 삭제 예정 알림은 이 중지 규칙과 별개로 계속 동작한다. 다른 브라우저 탭 사이의 조회는 아직 합치지 않는다.
 - 저장 직후에는 전체 상태를 다시 받아 같은 탭의 화면에 즉시 전달한다. 동시에 요청한 새로고침은 하나로 합친다.
 
-1. `cloud/schema.sql`, `cloud/meetings.sql`, `cloud/profiles.sql`, `cloud/planning.sql`을 순서대로 대상 Supabase SQL 편집기에서 실행한다. 전용 테이블·함수·회의 파일 저장소만 생성/갱신한다.
+1. `cloud/schema.sql`, `cloud/meetings.sql`, `cloud/profiles.sql`, `cloud/planning.sql`, `cloud/schedule.sql`을 순서대로 대상 Supabase SQL 편집기에서 실행한다. 전용 테이블·함수·회의 파일 저장소만 생성/갱신한다.
 2. `.env.example`을 `.env.local`로 복사하고 값을 로컬에서 입력한다.
 3. 최초에만 `node cloud/provision.mjs`로 세 계정과 보드를 만든다. 기존 계정/보드는 덮어쓰지 않는다.
 4. Vercel 프로젝트의 루트는 이 `workboard/` 디렉터리다. 서버용 환경변수는
@@ -167,6 +167,8 @@ AI에게 시작할 때 전달할 요청 예시:
 접속 표시 갱신은 각각 6→3건, 6→0건으로 줄었고 삭제 알림 조회는 분당 1건을 유지했다.
 네트워크 지연과 사용 패턴이 다른 운영 환경의 요청 수나 CPU 절감률을 보장하는 수치는 아니다.
 
+`node test-schedule.mjs`도 같은 방식으로 회의 시간표와 폰 알림을 검증한다. 실제 푸시 서비스에는 보내지 않는다.
+
 `node test-checkin.mjs`는 메모리 저장소와 실제 화면으로 하루 두 줄 체크인을 검증한다. 운영 DB나 계정은 사용하지 않는다.
 다른 위치의 Playwright를 쓰려면 `PLAYWRIGHT_PATH`를 지정한다.
 
@@ -183,3 +185,18 @@ CSRF, 동시 수정, 중복 요청, OAuth/PKCE/코드 재사용, 토큰 갱신·
 
 
 회의 기능의 운영 설정, 30일 보관 정책과 MCP 도구는 [MEETINGS-GUIDE.md](./MEETINGS-GUIDE.md)를 참고하세요. 일일 정리 예약에는 서버 환경변수 `CRON_SECRET`이 추가로 필요합니다.
+
+## 회의 시간과 폰 알림
+
+할 일의 **회의 시간** 탭에서 각자 매주 가능한 시간을 적으면 겹치는 시간이 보인다. 시각을 확정하면 앞으로 남은 그 요일의 팀 회의 일정에 저장된다.
+알림은 시각이 정해진 회의 30분 전과, 평일 밤 9시 30분에 그날 체크인을 안 쓴 사람에게 보낸다. 모두 한국 시간이다.
+
+이미 운영 중인 작업판에 추가하는 순서:
+
+1. Supabase SQL 편집기에서 `cloud/schedule.sql`을 실행한다. 기존 테이블은 바꾸지 않는다.
+2. `node cloud/create-vapid.mjs`로 `.env.local`에 `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`를 만들고 같은 값을 Vercel 운영 환경변수에 등록한다. 기존 `CRON_SECRET`도 필요하다. 키를 바꾸면 모든 기기에서 알림을 다시 켜야 한다.
+3. 운영에 배포한다.
+4. `cloud/schedule-cron.sql`의 안내대로 `CRON_SECRET`을 Vault에 넣고 5분 예약을 켠다. 실제 값을 파일에 저장하지 않는다.
+5. 각자 폰에서 회의 시간 탭의 **알림 켜기**와 **시험 알림**을 누른다. 아이폰은 iOS 16.4 이상에서 먼저 Safari의 **홈 화면에 추가**를 하고 그 아이콘으로 열어 로그인해야 한다.
+
+1번 전에 배포하면 회의 시간 탭만 저장소 오류를 표시하고, 2번 전에는 알림 켜기가 보이지 않는다. 나머지 화면은 그대로 동작한다.
