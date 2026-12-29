@@ -9,6 +9,8 @@ create table if not exists public.workboard_plan_notes (
  channel text not null check(channel in ('web','mcp')), kind text not null check(kind in ('idea','blocked','answer','result','fix')),
  body text not null check(char_length(body) between 1 and 3000), url text not null default '', created_at timestamptz not null default now()
 );
+-- A result that has no link of its own, such as text written together with an AI.
+alter table public.workboard_plan_notes add column if not exists document text not null default '' check(char_length(document)<=60000);
 create index if not exists workboard_plan_notes_item on public.workboard_plan_notes(board_id,item_id,created_at);
 create index if not exists workboard_plan_notes_recent on public.workboard_plan_notes(board_id,created_at desc);
 alter table public.workboard_plan_notes enable row level security;
