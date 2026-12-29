@@ -100,6 +100,11 @@ export function createSchedule(store,{env=process.env,origin='',request=fetch}={
   }
   return count;
  }
+ // Used by other features to reach specific teammates; people without a device are skipped.
+ async function tell(ids,message){
+  if(!vapid)return;const [people,devices]=await Promise.all([members(),store.rows('push_subscriptions',{...scope,limit:200})]);
+  await deliver(devices.filter(d=>ids.includes(d.user_id)&&people.some(p=>p.id===d.user_id)),message,14400);
+ }
  // Called every five minutes. A claimed key makes repeated or overlapping runs send once.
  async function run(clock=Date.now()){
   ready();const today=koreaToday(new Date(clock)),tomorrow=koreaToday(new Date(clock+DAY)),jobs=[];
@@ -128,5 +133,5 @@ export function createSchedule(store,{env=process.env,origin='',request=fetch}={
   let announced=null;try{announced=await runAnnouncements(clock);}catch(error){if(!(error instanceof HttpError))throw error;}
   return {ok:true,sent,failed,announced};
  }
- return {availability,saveAvailability,pushConfig,subscribe,unsubscribe,test,run,announce,announcements,cancelAnnouncement};
+ return {availability,saveAvailability,pushConfig,subscribe,unsubscribe,test,run,tell,announce,announcements,cancelAnnouncement};
 }

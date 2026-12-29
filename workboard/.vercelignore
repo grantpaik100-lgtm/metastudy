@@ -26,3 +26,4 @@ cloud/schedule.sql
 cloud/schedule-cron.sql
 cloud/create-vapid.mjs
 cloud/announcements.sql
+cloud/tasks.sql

@@ -5,22 +5,45 @@ const version=v=>{if(!Number.isInteger(v)||v<0||v>2147483646)throw new HttpError
 const oneOf=(v,options)=>{if(!options.includes(v))throw new HttpError(400,'선택한 값을 확인해주세요.');return v;};
 function date(v){if(v===''||v==null)return null;if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||v<'2000-01-01'||v>'2199-12-31'||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw new HttpError(400,'날짜를 확인해주세요.');return v;}
 function time(v){if(v===''||v==null)return null;if(typeof v!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))throw new HttpError(400,'시간을 확인해주세요.');return v;}
-export function createPlanning(store){
+function link(v){const value=text(v||'',2000);if(!value)return '';try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error();return url.href;}catch{throw new HttpError(400,'관련 링크는 http 또는 https 주소로 입력해주세요.');}}
+const NOTES={idea:'제안을 남겼어요',blocked:'막혔어요',answer:'답을 남겼어요',result:'결과물을 올렸어요',fix:'고칠 점을 남겼어요'};
+export function createPlanning(store,{tell=async()=>{}}={}){
  const scope={board_id:`eq.${store.boardId}`};
  async function experiment(id){const {board}=await store.snapshot();const found=board.experiments.find(e=>e.id===id);if(!found)throw new HttpError(404,'실험을 찾을 수 없어요.');return found;}
- async function list(){const [items,members,profiles]=await Promise.all([store.rows('plan_items',{...scope,order:'created_at.asc',limit:1000}),store.rows('members',{enabled:'eq.true',select:'id,username'}),store.rows('profiles',{...scope,select:'user_id,display_name'})]);return {items,members:members.map(m=>({id:m.id,name:profiles.find(p=>p.user_id===m.id)?.display_name||m.username})),limitReached:items.length===1000,timeZone:'Asia/Seoul'};}
+ async function list(){const [items,members,profiles,notes]=await Promise.all([store.rows('plan_items',{...scope,order:'created_at.asc',limit:1000}),store.rows('members',{enabled:'eq.true',select:'id,username'}),store.rows('profiles',{...scope,select:'user_id,display_name'}),recentNotes()]);return {items,notes,members:members.map(m=>({id:m.id,name:profiles.find(p=>p.user_id===m.id)?.display_name||m.username})),limitReached:items.length===1000,timeZone:'Asia/Seoul'};}
+ // The board still opens if cloud/tasks.sql has not been applied yet.
+ async function recentNotes(){try{return await store.rows('plan_notes',{...scope,select:'item_id,author_id,kind,created_at',order:'created_at.desc',limit:1000});}catch(error){if(error instanceof HttpError)return [];throw error;}}
+ // A phone that cannot be reached must never undo or block the saved change.
+ async function inform(user,ids,item,action,tag){
+  const to=[...new Set(ids)].filter(id=>id&&id!==user.id);if(!to.length)return;
+  try{const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});await tell(to,{title:`${profile?.display_name||user.username}님이 ${action}`,body:item.title,url:'/#todos/'+item.id,tag});}catch(error){console.error('Task notification failed',error?.status||error?.name);}
+ }
+ async function notes(id){uuid(id);return {notes:await store.rows('plan_notes',{...scope,item_id:`eq.${id}`,select:'id,author_id,author,channel,kind,body,url,created_at',order:'created_at.asc',limit:300})};}
+ async function note(user,b,channel='web'){
+  const id=uuid(b?.id),kind=oneOf(b.kind,Object.keys(NOTES)),body=text(b.body,3000,true),url=link(b.url);
+  if(kind==='result'&&!url)throw new HttpError(400,'결과물을 볼 수 있는 링크를 넣어주세요.');
+  const item=await store.first('plan_items',{...scope,id:`eq.${uuid(b.itemId)}`});
+  if(!item||item.archived||item.kind==='event')throw new HttpError(404,'할 일을 찾을 수 없어요.');
+  const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});
+  const saved=await store.rest('workboard_plan_notes',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{id,board_id:store.boardId,item_id:item.id,author_id:user.id,author:profile?.display_name||user.username,channel,kind,body,url}});
+  if(!saved?.length){const old=await store.first('plan_notes',{...scope,id:`eq.${id}`});if(!old||old.author_id!==user.id||old.item_id!==item.id||old.kind!==kind||old.body!==body||old.url!==url)throw new HttpError(409,'다른 글에 사용된 ID예요. 새 ID로 보내주세요.');return {ok:true,id,duplicate:true};}
+  await inform(user,[item.owner_id,item.created_by],item,NOTES[kind],'task-'+id);return {ok:true,id};
+ }
  async function save(user,b,channel='web'){
   if(!b||typeof b!=='object')throw new HttpError(400,'일정 내용을 확인해주세요.');
   const v=b.item||{},kind=oneOf(v.kind,['phase','goal','task','event']);
-  const data={kind,parent_id:v.parent_id?uuid(v.parent_id):null,title:text(v.title,160,true),notes:text(v.notes||'',8000),owner_id:v.owner_id?uuid(v.owner_id):null,start_date:date(v.start_date),due_date:date(v.due_date),start_time:time(v.start_time),due_time:time(v.due_time),category:oneOf(v.category||'team',['team','startup']),event_type:oneOf(v.event_type||'기타',['기타','회의','출시','내부 마감','지원사업','공모전·대회','교육·행사']),url:text(v.url||'',2000),status:oneOf(v.status||'todo',['todo','doing','done','cancelled']),archived:v.archived===true};
+  const data={kind,parent_id:v.parent_id?uuid(v.parent_id):null,title:text(v.title,160,true),notes:text(v.notes||'',8000),owner_id:v.owner_id?uuid(v.owner_id):null,start_date:date(v.start_date),due_date:date(v.due_date),start_time:time(v.start_time),due_time:time(v.due_time),category:oneOf(v.category||'team',['team','startup']),event_type:oneOf(v.event_type||'기타',['기타','회의','출시','내부 마감','지원사업','공모전·대회','교육·행사']),url:link(v.url),status:oneOf(v.status||'todo',['todo','doing','done','cancelled']),archived:v.archived===true};
+  // Omitted means unchanged, so older clients and AI edits cannot erase the reason for the work.
+  for(const key of ['why','done_when'])if(v[key]!=null)data[key]=text(v[key],4000);
   if(['phase','event'].includes(kind)&&data.parent_id)throw new HttpError(400,'이 항목에는 상위 목표를 지정할 수 없어요.');
   if(data.owner_id&&!await store.first('members',{id:`eq.${data.owner_id}`,enabled:'eq.true',select:'id'}))throw new HttpError(400,'담당자를 다시 선택해주세요.');
   if(kind==='event'&&!data.start_date&&!data.due_date)throw new HttpError(400,'공유할 일정의 날짜를 지정해주세요.');
   if(data.start_time&&!data.start_date||data.due_time&&!data.due_date)throw new HttpError(400,'시간을 넣으려면 날짜도 필요해요.');
   if(data.start_date&&data.due_date&&(data.start_date>data.due_date||data.start_date===data.due_date&&data.start_time&&data.due_time&&data.start_time>data.due_time))throw new HttpError(400,'종료는 시작보다 늦게 지정해주세요.');
-  if(data.url){try{const url=new URL(data.url);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error();data.url=url.href;}catch{throw new HttpError(400,'관련 링크는 http 또는 https 주소로 입력해주세요.');}}
+  const assigns=kind!=='event'&&data.owner_id&&data.owner_id!==user.id&&!data.archived&&['todo','doing'].includes(data.status),before=assigns?await store.first('plan_items',{...scope,id:`eq.${uuid(b.id)}`,select:'owner_id'}):null;
   const result=await store.rpc('workboard_save_plan_item',{p_board:store.boardId,p_id:uuid(b.id),p_version:version(b.expectedVersion),p_user:user.id,p_actor:user.username,p_channel:channel,p_value:data});
   if(result.error)throw new HttpError(409,({conflict:'다른 사람이 먼저 수정했어요. 최신 내용을 확인한 뒤 다시 저장해주세요.',kind:'항목 종류는 만든 뒤 바꿀 수 없어요.',parent:'같은 작업판의 올바른 상위 목표를 선택해주세요.',children:'하위 목표를 먼저 보관하거나 다른 목표로 옮겨주세요.'})[result.error]||'변경을 저장하지 못했어요.');
+  if(assigns&&before?.owner_id!==data.owner_id)await inform(user,[data.owner_id],{id:b.id,title:data.title},'일을 맡겼어요','task-'+b.id);
   return result;
  }
  async function history(id){uuid(id);return {changes:await store.rows('plan_edits',{...scope,item_id:`eq.${id}`,select:'actor,channel,before_value,after_value,created_at',order:'id.desc',limit:30})};}
@@ -50,5 +73,5 @@ export function createPlanning(store){
   const rows=await store.rest('workboard_anonymous_feedback',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{id,board_id:store.boardId,experiment_id:b.experimentId,body}});
   if(!rows.length){const old=await store.first('anonymous_feedback',{...scope,id:`eq.${id}`,select:'experiment_id,body'});if(!old||old.experiment_id!==b.experimentId||old.body!==body)throw new HttpError(409,'다른 의견에 사용된 요청 ID예요.');}return {ok:true};
  }
- return {list,save,history,discussion,createPoll,vote,closePoll,feedback};
+ return {list,save,notes,note,history,discussion,createPoll,vote,closePoll,feedback};
 }
