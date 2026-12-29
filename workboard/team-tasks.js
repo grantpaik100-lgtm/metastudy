@@ -4,7 +4,7 @@ import {teamApi} from './team-api.js';
 import {escapeProfile as esc} from './profiles.js';
 import {koreaToday} from './planning-dates.js';
 import {taskState} from './task-state.js';
-import {askAbout,aiLinked} from './connect-ai.js';
+import {askAbout,aiLinked,claude,claudeWeb} from './connect-ai.js';
 export {taskState};
 const states={blocked:'막힘',review:'확인 요청',fix:'고치는 중'},kinds={idea:'제안',blocked:'막혔어요',answer:'답',result:'결과물',fix:'고칠 점'};
 const forms={
@@ -40,7 +40,7 @@ export function taskSheet(root,context){
    if(state==='blocked')actions.push(button('answer',mine?'풀렸어요 · 답 남기기':'답하기',true));
    if(state==='review'&&(gave||!mine))actions.push(button('done','기준에 맞아요 · 완료',true),button('fix','고칠 점'));
    if(mine&&item.status==='todo')actions.push(button('start','시작하기',true));
-   if(mine&&state!=='review')actions.push(aiLinked()?`<a class="sheet-link" href="${esc(askAbout(item))}" target="_blank" rel="noopener noreferrer">Claude와 하기 ↗</a>`:button('ai','내 AI와 하기'));
+   if(mine&&state!=='review')actions.push(aiLinked()?`<a class="sheet-link" href="${esc(claude(askAbout(item)))}">Claude 앱에서 하기 ↗</a><a class="sheet-link" href="${esc(claudeWeb(askAbout(item)))}" target="_blank" rel="noopener noreferrer">웹에서 하기 ↗</a>`:button('ai','내 AI와 하기'));
    if(mine&&state!=='review')actions.push(button('result','결과물 올리기',item.status==='doing'&&state!=='blocked'));
    if(mine&&state!=='blocked')actions.push(button('blocked','막혔어요'));
    actions.push(button('idea',mine?'제안하기':'의견 남기기'));
