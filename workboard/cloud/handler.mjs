@@ -4,6 +4,7 @@ import { handleMcp } from './mcp.mjs';
 import { createMeetings, cronAuthorized } from './meetings.mjs';
 import { createProfiles } from './profiles.mjs';
 import { createPlanning } from './planning.mjs';
+import { createSchedule } from './schedule.mjs';
 
 const MAX_BODY=2*1024*1024;
 export async function bodyOf(req) {
@@ -30,6 +31,7 @@ export function createHandler({store,origin,env=process.env}={}) {
   const meetings=createMeetings(store,env);
   const profiles=createProfiles(store);
   const planning=createPlanning(store);
+  const schedule=createSchedule(store,{env,origin});
   const metadata={resource,authorization_servers:[origin],scopes_supported:SCOPES,resource_name:'StudyMeta 공동 작업판',bearer_methods_supported:['header']};
   const oauth={issuer:origin,authorization_endpoint:`${origin}/oauth/authorize`,token_endpoint:`${origin}/oauth/token`,
     registration_endpoint:`${origin}/oauth/register`,revocation_endpoint:`${origin}/oauth/revoke`,
@@ -51,6 +53,10 @@ export function createHandler({store,origin,env=process.env}={}) {
       if(path==='/api/meetings/maintenance'&&method==='GET') {
         if(!cronAuthorized(req.headers.authorization,env.CRON_SECRET))throw new HttpError(401,'예약 작업 인증이 필요합니다.');
         return json(res,200,await meetings.maintenance());
+      }
+      if(path==='/api/reminders/run'&&method==='GET') {
+        if(!cronAuthorized(req.headers.authorization,env.CRON_SECRET))throw new HttpError(401,'예약 작업 인증이 필요합니다.');
+        return json(res,200,await schedule.run());
       }
       if(path.startsWith('/.well-known/oauth-protected-resource')) return json(res,200,metadata,{'Access-Control-Allow-Origin':'*'});
       if(path==='/.well-known/oauth-authorization-server') return json(res,200,oauth,{'Access-Control-Allow-Origin':'*'});
@@ -98,6 +104,13 @@ export function createHandler({store,origin,env=process.env}={}) {
       if(method==='POST'&&planningWrites[path]){
         await auth.rate(`planning:${user.id}:${path}`,path==='/api/lab/feedback'?10:60,60);
         return json(res,200,await planning[planningWrites[path]](user,await bodyOf(req)));
+      }
+      if(path==='/api/schedule/availability'&&method==='GET')return json(res,200,await schedule.availability());
+      if(path==='/api/push/config'&&method==='GET')return json(res,200,schedule.pushConfig());
+      const scheduleWrites={'/api/schedule/availability':'saveAvailability','/api/push/subscribe':'subscribe','/api/push/unsubscribe':'unsubscribe','/api/push/test':'test'};
+      if(method==='POST'&&scheduleWrites[path]){
+        await auth.rate(`schedule:${user.id}:${path}`,path==='/api/push/test'?5:30,60);
+        return json(res,200,await schedule[scheduleWrites[path]](user,await bodyOf(req)));
       }
       if(path==='/api/profiles'&&method==='GET')return json(res,200,await profiles.list());
       if(path==='/api/profiles'&&method==='POST'){

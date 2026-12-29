@@ -22,3 +22,6 @@ prepare-speech.mjs
 
 cloud/profiles.sql
 cloud/planning.sql
+cloud/schedule.sql
+cloud/schedule-cron.sql
+cloud/create-vapid.mjs
