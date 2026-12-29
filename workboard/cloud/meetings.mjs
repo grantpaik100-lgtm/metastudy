@@ -28,6 +28,16 @@ export function createMeetings(store,env=process.env) {
    store.rows('meeting_edits',{room_id:`eq.${r.id}`,order:'created_at.desc',limit:30})]);
   return {room:r,media:clips.map(({object_path,...m})=>m),messages:messages.messages,participants:peers,edits};
  }
+ // Recordings are 20-second pieces per person. An AI gets them as one conversation in time order, in parts it can read whole.
+ async function forAi({roomId,part=1}={}) {
+  const {room:r,media:clips,messages,participants,edits}=await detail(roomId),audio=clips.filter(c=>c.kind==='audio'),origin=Math.min(...audio.map(c=>Date.parse(c.started_at)));
+  const said=audio.flatMap(c=>(c.transcript?.segments||[]).map(s=>({at:(Date.parse(c.started_at)-origin)/1000+s.start,who:c.author,text:s.text}))).sort((a,b)=>a.at-b.at),lines=[];
+  for(const s of said){const last=lines.at(-1);if(last&&last.who===s.who&&last.text.length+s.text.length<600)last.text+=' '+s.text;else lines.push({...s});}
+  const parts=[''];for(const l of lines){const line=`[${Math.floor(l.at/60)}:${String(Math.floor(l.at%60)).padStart(2,'0')}] ${l.who}: ${l.text}\n`;if(parts.at(-1)&&parts.at(-1).length+line.length>12000)parts.push('');parts[parts.length-1]+=line;}
+  if(!Number.isInteger(part)||part<1||part>parts.length)throw new HttpError(400,`회의록은 1~${parts.length}번 부분으로 나뉘어 있어요.`);
+  const waiting=audio.filter(c=>!c.transcript);
+  return {room:r,participants:[...new Set(participants.map(p=>p.name))],recordings:{pieces:audio.length,not_transcribed:waiting.length,not_transcribed_but_deleted:waiting.filter(c=>c.deleted_at).length},transcript:parts[part-1],part,parts:parts.length,next_part:part<parts.length?part+1:null,...(part===1?{messages:messages.map(m=>({author:m.author,text:m.text,created_at:m.created_at})),summary_edits:edits.map(e=>({actor:e.actor,created_at:e.created_at}))}:{})};
+ }
  async function chat({channel='일반',roomId,before}={}) {
   if(roomId)await room(roomId);else if(!CHANNELS.includes(channel))throw new HttpError(400,'채널을 확인해주세요.');
   const query={...scope,channel:`eq.${roomId?'회의':channel}`,room_id:roomId?`eq.${uuid(roomId)}`:'is.null',order:'created_at.desc,id.desc',limit:100};
@@ -188,5 +198,5 @@ export function createMeetings(store,env=process.env) {
   await store.remove('rooms',{...scope,id:`eq.${r.id}`});
   return {ok:true,deleted:{id:r.id,title:r.title,files:files.length,by:user.username}};
  }
- return {list,detail,chat,send,createRoom,updateRoom,deleteRoom,summary,call,upload,prepareFile,completeFile,download,transcript,notices,readNotice,maintenance};
+ return {list,detail,forAi,chat,send,createRoom,updateRoom,deleteRoom,summary,call,upload,prepareFile,completeFile,download,transcript,notices,readNotice,maintenance};
 }

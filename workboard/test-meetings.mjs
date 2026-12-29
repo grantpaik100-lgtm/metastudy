@@ -65,7 +65,7 @@ try{
  for(let i=0;i<fixtures.samples.length;i++){const f=fixtures.samples[i],m=transcribed.media[i],hypothesis=m.transcript.segments.map(s=>s.text).join(' ');speech.push({...f,hypothesis,cer:cer(f.reference,hypothesis)});assert(hypothesis.length>5);}
  console.log(JSON.stringify({speech,processingSeconds:(Date.now()-start)/1000}));await a.screenshot({path:fileURLToPath(new URL('meetings-transcript.png',out)),fullPage:true});checks.push('공개 한국어 음성 3개 실제 PC 변환·시간표시·원문 대비 문자 오류율 측정');
  const token=await auth.issue(users[0],'personal');const readOnly=await auth.issue(users[1],'personal',{scope:'workboard:read'});
- const detail=await rpc(token,'get_meeting',{roomId:speechRoom});assert.equal(detail.result.structuredContent.media.length,3);
+ const detail=await rpc(token,'get_meeting',{roomId:speechRoom});assert.equal(detail.result.structuredContent.recordings.pieces,3);
  const summary={overview:'한국어 기준 음성 변환 검증',decisions:'자료는 설명문이며 팀의 확정 결정은 없음',openQuestions:'숫자와 고유명사 인식 정확도 확인',actions:'음성 원문과 비교 검토 · 담당자와 일정은 미정'};
  assert((await rpc(readOnly,'save_meeting_summary',{roomId:speechRoom,expectedVersion:0,summary})).result.isError);
  assert.equal((await rpc(token,'save_meeting_summary',{roomId:speechRoom,expectedVersion:0,summary})).result.structuredContent.ok,true);
