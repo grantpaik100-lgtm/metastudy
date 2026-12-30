@@ -47,7 +47,7 @@ try{
  checks.push('세 브라우저 실제 WebRTC 음성 연결 (로컬 네트워크)');
  await a.locator('#mute-call').click();assert.equal(await a.locator('#mute-call').getAttribute('aria-pressed'),'true');await a.locator('#mute-call').click();
  await a.locator('#share-call').click();await a.locator('#screen-stage video').waitFor();await b.locator('#screen-stage video').waitFor();await b.waitForFunction(()=>document.querySelector('#screen-stage video')?.videoWidth>0);await a.screenshot({path:fileURLToPath(new URL('meetings-call.png',out)),fullPage:true});await a.locator('#share-call').click();await b.locator('#screen-stage').waitFor({state:'hidden'});checks.push('화면 캡처·상대 브라우저 영상 수신·공유 중지');
- await a.locator('#record-call').click();for(const p of pages)await p.locator('#recording-badge').waitFor();
+ for(const p of pages)await p.locator('#recording-badge').waitFor();
  await a.getByRole('link',{name:/기획·아이디어/}).click();await a.locator('#active-meeting').waitFor();await a.locator('#active-meeting').click();
  await new Promise(r=>setTimeout(r,14000));await a.locator('#record-call').click();for(const p of pages)await p.locator('#recording-badge').waitFor({state:'hidden'});
  const clips=await until(async()=>{const data=await service.detail(callRoom);return data.media.filter(m=>m.kind==='audio').length>=3?data.media:false;},45000);

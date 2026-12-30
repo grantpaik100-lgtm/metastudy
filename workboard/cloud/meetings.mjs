@@ -80,11 +80,14 @@ export function createMeetings(store,env=process.env) {
   if(!await store.rpc('workboard_save_meeting_summary',{p_room:r.id,p_version:b.expectedVersion,p_value:value,p_actor:user.username+(channel==='mcp'?' · AI':'')}))throw new HttpError(409,'요약이 변경됐어요. 최신 내용을 읽고 다시 저장해주세요.','conflict');
   return {ok:true,version:b.expectedVersion+1};
  }
+ const livePeers=(roomId,clock=Date.now())=>store.rows('call_peers',{room_id:`eq.${roomId}`,seen_at:`gt.${new Date(clock-45000).toISOString()}`,order:'joined_at.asc'});
  async function call(user,b) {
-  const r=await room(b.roomId),id=uuid(b.peerId);
+  let r=await room(b.roomId);const id=uuid(b.peerId);
   if(b.action==='join'){
    const result=await store.rpc('workboard_join_call',{p_room:r.id,p_peer:id,p_user:user.id});
    if(result.error)throw new HttpError(409,({full:'통화는 세 명까지 입장할 수 있어요.',duplicate:'다른 창에서 이미 통화 중이에요. 먼저 나가주세요.',closed:'끝난 회의입니다.'})[result.error]||'통화에 입장하지 못했어요.');
+   // 빈 통화에 처음 들어온 사람이 회의를 시작한 것이므로 녹음을 켠다. 통화 중에 누가 끄면, 뒤에 들어온 사람이 다시 켜지 않는다.
+   if(!r.recording&&(await livePeers(r.id))[0]?.id===id)r=(await store.patch('rooms',{...scope,id:`eq.${r.id}`,ended_at:'is.null'},{recording:true}))[0]||r;
   }else if(b.action==='leave'){
    await store.patch('call_peers',{id:`eq.${id}`,room_id:`eq.${r.id}`,user_id:`eq.${user.id}`},{seen_at:'1970-01-01T00:00:00.000Z',sharing:false,muted:true});return {ok:true};
   }else{
@@ -152,14 +155,16 @@ export function createMeetings(store,env=process.env) {
  async function pending(clock=Date.now()) {
   const rooms=await store.rows('rooms',{...scope,created_at:`gte.${new Date(clock-2*DAY).toISOString()}`,order:'created_at.desc',limit:20});
   const clips=await store.rows('media',{...scope,kind:'eq.audio',ready:'eq.true',deleted_at:'is.null',transcript:'is.null',select:'id,room_id,duration,transcript_version,started_at',order:'started_at.desc',limit:200});
-  const waiting=new Set(clips.map(c=>c.room_id)),toSummarize=[];
+  const waiting=new Set(clips.map(c=>c.room_id)),toSummarize=[],live=new Set();
+  // 녹음을 끄지 않고 모두 나간 회의는 녹음 표시가 남는다. 통화 중인 사람이 있을 때만 진행 중으로 본다.
+  for(const r of rooms)if(r.recording&&!r.ended_at&&(await livePeers(r.id,clock)).length)live.add(r.id);
   for(const r of rooms){
-   if(r.summary_version!==0||r.recording||waiting.has(r.id))continue;
+   if(r.summary_version!==0||live.has(r.id)||waiting.has(r.id))continue;
    const last=await store.first('media',{...scope,kind:'eq.audio',ready:'eq.true',room_id:`eq.${r.id}`,select:'started_at',order:'started_at.desc'});
    // 종료를 누르지 않은 회의도 마지막 녹음에서 30분이 지나면 끝난 것으로 본다. 종료 직후에는 늦게 올라오는 조각을 2분 기다린다.
    if(last&&(r.ended_at?Date.parse(r.ended_at)<clock-120000:Date.parse(last.started_at)<clock-1800000))toSummarize.push({id:r.id,title:r.title});
   }
-  return {clips,recording:rooms.some(r=>r.recording&&!r.ended_at),toSummarize};
+  return {clips,recording:live.size>0,toSummarize};
  }
  async function transcript(user,b) {
   const f=await media(b.mediaId);if(f.kind!=='audio')throw new HttpError(400,'음성 파일만 글로 변환할 수 있어요.');
