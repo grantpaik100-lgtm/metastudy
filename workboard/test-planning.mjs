@@ -55,7 +55,7 @@ try{
  await service.save(users[1],saved('event','출시 전 내부 마감',{category:'team',event_type:'내부 마감',due_date:today}));
  await a.locator('.plan-agenda').getByRole('button',{name:'출시 전 내부 마감',exact:true}).waitFor({timeout:20000});
  await a.screenshot({path:fileURLToPath(new URL('planning-calendar.png',out)),fullPage:true});
- await b.goto(origin+'/#todos/'+event.id);await b.locator('#plan-editor').waitFor();assert.equal(await b.locator('#plan-form [name=title]').inputValue(),event.title);await b.locator('#plan-form [data-plan-close]').first().click();
+ await b.goto(origin+'/#todos/'+event.id);await b.locator('#task-sheet[open]').waitFor();assert.equal(await b.locator('#task-title').textContent(),event.title);await b.locator('[data-sheet=close]').click();
  await a.locator(`[data-plan-id="${event.id}"] [data-archive]`).click();await a.locator(`[data-plan-id="${event.id}"]`).waitFor({state:'hidden'});await a.evaluate(()=>{location.hash='todos/archive';});await a.locator(`[data-plan-id="${event.id}"] [data-archive]`).click();await a.locator(`[data-plan-id="${event.id}"]`).waitFor({state:'hidden'});
  checks.push('Team deadlines and startup programs in one calendar, filters, shared item links, archive and restore');
  const auth=createAuth(store,origin),token=await auth.issue(users[0],'personal'),readOnly=await auth.issue(users[1],'personal',{scope:'workboard:read'});

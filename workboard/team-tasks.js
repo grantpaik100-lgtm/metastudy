@@ -2,7 +2,7 @@
 import {identity} from './transport.js';
 import {teamApi} from './team-api.js';
 import {escapeProfile as esc} from './profiles.js';
-import {koreaToday} from './planning-dates.js';
+import {dateLabel,koreaToday} from './planning-dates.js';
 import {taskState} from './task-state.js';
 import {askAbout,aiLinked,claude,claudeWeb} from './connect-ai.js';
 export {taskState};
@@ -27,12 +27,18 @@ export function mineView(items,notes,owner){
  const done=mine.filter(i=>i.status==='done');
  return `<div class="mine-space">${list('내 답을 기다려요',waiting,true)}${list('내 할 일',mine.filter(i=>i.status!=='done'),false,'지금 맡은 일이 없어요.')}${list('맡긴 일',given.filter(i=>!waiting.includes(i)),true)}${done.length?`<details class="plan-past"><summary>끝낸 일 ${done.length}개</summary>${done.map(i=>row(i,false)).join('')}</details>`:''}</div>`;
 }
+const agenda=text=>esc(text).replace(/^\d+\. .*$/gm,'<strong>$&</strong>');
 export function taskSheet(root,context){
  const dialog=document.createElement('dialog');dialog.id='task-sheet';dialog.setAttribute('aria-labelledby','task-title');dialog.innerHTML='<div class="sheet-top"></div><div class="sheet-thread"></div><form class="sheet-form" hidden></form><p class="sheet-status" role="status"></p><div class="sheet-actions"></div>';root.append(dialog);
  const $=s=>dialog.querySelector(s);let id=null,thread=[],mode=null,noteId=null,seen='';const say=m=>{$('.sheet-status').textContent=m;};
  const signature=()=>JSON.stringify([context.get(id),context.notes().filter(n=>n.item_id===id)]);
+ // An event is read, not handed over: its time and the full notes, with editing one step away.
+ function drawEvent(item){
+  $('.sheet-top').innerHTML=`<header><div class="plan-meta"><span>${esc(item.event_type||'일정')}</span></div><button type="button" data-sheet="close" aria-label="닫기">×</button></header><h2 id="task-title">${esc(item.title)}</h2><p class="sheet-meta">${esc(dateLabel(item))}${item.owner_id?` · 담당 ${esc(context.owner(item.owner_id))}`:''}</p><section><h3>${item.event_type==='회의'?'회의 주제':'메모'}</h3><p>${item.notes?agenda(item.notes):'<em>아직 안 적었어요.</em>'}</p></section>${item.url?`<p><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">관련 링크 ↗</a></p>`:''}`;
+  $('.sheet-thread').innerHTML='';$('.sheet-actions').innerHTML=`${item.event_type==='회의'?'<a class="sheet-link" href="#meetings">회의방 열기 →</a>':''}<button type="button" data-edit-plan="${id}">편집</button><button type="button" data-copy-plan="${id}">공유</button>`;$('.sheet-actions').hidden=false;seen=signature();
+ }
  function draw(){
-  const item=context.get(id);if(!item)return;const me=identity.id,mine=item.owner_id===me,gave=item.created_by===me,state=taskState(item,context.notes()),open=!['done','cancelled'].includes(item.status);
+  const item=context.get(id);if(!item)return;if(item.kind==='event')return drawEvent(item);const me=identity.id,mine=item.owner_id===me,gave=item.created_by===me,state=taskState(item,context.notes()),open=!['done','cancelled'].includes(item.status);
   $('.sheet-top').innerHTML=`<header><div class="plan-meta">${stateChip(state)}<span>${{todo:'예정',doing:'진행 중',done:'완료',cancelled:'취소'}[item.status]}</span></div><button type="button" data-sheet="close" aria-label="닫기">×</button></header><h2 id="task-title">${esc(item.title)}</h2><p class="sheet-meta"><span class="${late(item)?'late':''}">${esc(due(item))}</span> · 담당 ${esc(context.owner(item.owner_id))} · 맡긴 사람 ${esc(context.owner(item.created_by))}</p><section><h3>왜 하나요?</h3><p>${item.why?esc(item.why):'<em>아직 안 적었어요. 의도가 헷갈리면 시작하기 전에 물어보세요.</em>'}</p></section><section><h3>끝의 기준</h3><p>${item.done_when?esc(item.done_when):'<em>아직 안 적었어요.</em>'}</p></section>${item.notes?`<section><h3>메모</h3><p>${esc(item.notes)}</p></section>`:''}${item.url?`<p><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">관련 링크 ↗</a></p>`:''}`;
   $('.sheet-thread').innerHTML=thread.length?`<h3>주고받은 내용</h3>${thread.map(n=>`<article class="sheet-note ${n.kind}"><small><b>${kinds[n.kind]}</b> · ${esc(n.author)}${n.channel==='mcp'?' · AI':''} · ${esc(new Date(n.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}))}</small><p>${esc(n.body)}</p>${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">결과물 열기 ↗</a>`:''}${n.document?`<details><summary>결과물 내용 보기</summary><p>${esc(n.document)}</p></details>`:''}</article>`).join('')}`:'';
   const button=(action,label,primary)=>`<button type="button" data-sheet="${action}" class="${primary?'primary-button':''}">${label}</button>`,actions=[];
@@ -52,7 +58,7 @@ export function taskSheet(root,context){
   mode=next;noteId=crypto.randomUUID();const f=$('.sheet-form');f.hidden=!mode;f.innerHTML='';$('.sheet-actions').hidden=Boolean(mode);say('');if(!mode)return;
   f.innerHTML=`<h3>${forms[mode].title}</h3>${forms[mode].fields.map(([name,label])=>name==='url'?`<label>${label}<input name="url" type="url" maxlength="2000" placeholder="https://"></label>`:name==='document'?`<label>${label}<textarea name="document" rows="4" maxlength="60000"></textarea></label>`:`<label>${label}<textarea name="${name}" rows="${mode==='blocked'?2:4}" required maxlength="900"></textarea></label>`).join('')}<div class="plan-form-actions"><button type="button" data-sheet="cancel">취소</button><button type="submit" class="primary-button">${forms[mode].send}</button></div>`;f.querySelector('textarea,input').focus();f.scrollIntoView({block:'nearest'});
  }
- async function fetchNotes(){const wanted=id,data=await teamApi('planning/notes?item='+wanted);if(wanted===id){thread=data.notes;draw();}}
+ async function fetchNotes(){if(context.get(id)?.kind==='event')return;const wanted=id,data=await teamApi('planning/notes?item='+wanted);if(wanted===id){thread=data.notes;draw();}}
  async function setStatus(status){const item=context.get(id);await teamApi('planning/save',{id,expectedVersion:item.version,item:{...item,status}});await context.reload();draw();}
  dialog.addEventListener('click',async e=>{
   const b=e.target.closest('[data-sheet]');if(!b)return;const action=b.dataset.sheet;

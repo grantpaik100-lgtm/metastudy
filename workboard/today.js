@@ -20,7 +20,7 @@ export function showToday(element,{items,notes,owner,visible}){
  if(box.parentElement!==element)element.replaceChildren(box);
  put('.today-tasks',mineView(items,notes,owner));
  const today=koreaToday(),events=items.filter(i=>i.kind==='event'&&!i.archived&&i.status!=='cancelled'),now=events.filter(i=>onDate(i,today)).sort((a,b)=>(a.start_time||'99').localeCompare(b.start_time||'99')),next=events.filter(i=>(i.start_date||i.due_date)>today).sort((a,b)=>(a.start_date||a.due_date).localeCompare(b.start_date||b.due_date)).slice(0,3);
- const row=(i,when)=>`<button data-edit-plan="${i.id}"><span>${esc(when)}</span><strong>${esc(i.title)}</strong></button>`;
+ const row=(i,when)=>`<button data-open-task="${i.id}"><span>${esc(when)}</span><strong>${esc(i.title)}</strong></button>`;
  put('.today-events',(now.map(i=>row(i,i.start_time||'시각 미정')).join('')||'<p>오늘은 일정이 없어요.</p>')+(now.some(i=>i.event_type==='회의')?'<a class="today-join" href="#meetings">회의방 열기 →</a>':'')+(next.length?`<h3>다가오는 일정</h3>${next.map(i=>row(i,day(i.start_date||i.due_date))).join('')}`:''));
  if(!timer){live();refreshPhone().catch(()=>{});timer=setInterval(()=>{if(visible()&&!document.hidden)live();},30000);}else people().catch(()=>{});
 }
