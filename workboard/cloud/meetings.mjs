@@ -148,6 +148,19 @@ export function createMeetings(store,env=process.env) {
   const result=await(await storage(`object/sign/${BUCKET}/${f.object_path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expiresIn:300})})).json();
   return {url:`${env.SUPABASE_URL}/storage/v1${result.signedURL}`,name:f.name,mime:f.mime};
  }
+ // 맥의 변환 프로그램이 한 번에 읽는 할 일: 글로 바꿀 조각, 지금 녹음 중인지, 모두 글로 바뀌어 정리할 회의.
+ async function pending(clock=Date.now()) {
+  const rooms=await store.rows('rooms',{...scope,created_at:`gte.${new Date(clock-2*DAY).toISOString()}`,order:'created_at.desc',limit:20});
+  const clips=await store.rows('media',{...scope,kind:'eq.audio',ready:'eq.true',deleted_at:'is.null',transcript:'is.null',select:'id,room_id,duration,transcript_version,started_at',order:'started_at.desc',limit:200});
+  const waiting=new Set(clips.map(c=>c.room_id)),toSummarize=[];
+  for(const r of rooms){
+   if(r.summary_version!==0||r.recording||waiting.has(r.id))continue;
+   const last=await store.first('media',{...scope,kind:'eq.audio',ready:'eq.true',room_id:`eq.${r.id}`,select:'started_at',order:'started_at.desc'});
+   // 종료를 누르지 않은 회의도 마지막 녹음에서 30분이 지나면 끝난 것으로 본다. 종료 직후에는 늦게 올라오는 조각을 2분 기다린다.
+   if(last&&(r.ended_at?Date.parse(r.ended_at)<clock-120000:Date.parse(last.started_at)<clock-1800000))toSummarize.push({id:r.id,title:r.title});
+  }
+  return {clips,recording:rooms.some(r=>r.recording&&!r.ended_at),toSummarize};
+ }
  async function transcript(user,b) {
   const f=await media(b.mediaId);if(f.kind!=='audio')throw new HttpError(400,'음성 파일만 글로 변환할 수 있어요.');
   if(!Number.isInteger(b.expectedVersion)||!Array.isArray(b.segments)||b.segments.length>500)throw new HttpError(400,'회의록 형식을 확인해주세요.');
@@ -198,5 +211,5 @@ export function createMeetings(store,env=process.env) {
   await store.remove('rooms',{...scope,id:`eq.${r.id}`});
   return {ok:true,deleted:{id:r.id,title:r.title,files:files.length,by:user.username}};
  }
- return {list,detail,forAi,chat,send,createRoom,updateRoom,deleteRoom,summary,call,upload,prepareFile,completeFile,download,transcript,notices,readNotice,maintenance};
+ return {list,detail,forAi,chat,send,createRoom,updateRoom,deleteRoom,summary,call,upload,prepareFile,completeFile,download,pending,transcript,notices,readNotice,maintenance};
 }

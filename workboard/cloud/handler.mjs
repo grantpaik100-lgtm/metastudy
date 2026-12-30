@@ -66,6 +66,16 @@ export function createHandler({store,origin,env=process.env}={}) {
         originCheck(req,true);
         if(method==='OPTIONS') return json(res,204,undefined,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type, MCP-Protocol-Version','Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Expose-Headers':'WWW-Authenticate'});
       }
+      // 맥의 변환 프로그램: 개인 연결 토큰으로 녹음 읽기와 회의록 쓰기만 할 수 있다. 쿠키를 쓰지 않으므로 Origin 검사가 필요 없다.
+      const workerRoute={'/api/meetings/pending':'GET','/api/meetings/download':'GET','/api/meetings/transcript':'POST'}[path];
+      if(workerRoute===method&&req.headers.authorization) {
+        const {user,session}=await auth.authenticate(req,{mcp:true});
+        if(session.kind!=='personal'||!session.scope.split(' ').includes(method==='POST'?'workboard:write':'workboard:read'))throw new HttpError(403,'개인 연결 토큰이 필요해요.');
+        await auth.rate(`meeting-worker:${user.id}:${path}`,120,60);
+        if(path.endsWith('/pending'))return json(res,200,await meetings.pending());
+        if(path.endsWith('/download'))return json(res,200,await meetings.download(url.searchParams.get('id')));
+        return json(res,200,await meetings.transcript(user,await bodyOf(req)));
+      }
       if(method==='POST'&&!['/mcp','/oauth/token','/oauth/register','/oauth/revoke'].includes(path)) originCheck(req);
       if(path==='/oauth/register'&&method==='POST') return json(res,201,await auth.register(await bodyOf(req),ipOf(req)));
       if(path==='/oauth/token'&&method==='POST') return json(res,200,await auth.exchange(await bodyOf(req),ipOf(req)));
