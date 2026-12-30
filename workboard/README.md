@@ -58,6 +58,7 @@ AI에게 작업판 **디자인이나 기능 자체**를 고치게 하려면 이 
 - `team-notify.js` / `cloud/announcements.sql` — 원할 때 보내거나 예약하는 팀 알림
 - `team-tasks.js` / `cloud/tasks.sql` — 내 할 일 화면, 왜·끝의 기준, 제안·막힘·결과물 기록
 - `navigation.js` / `shell.css` — 다섯 메뉴와 하위 탭, 폰 아래 메뉴, 공통 틀 디자인
+- `phone-setup.js` — 오늘 화면에서 홈 화면 추가와 폰 알림 켜기 안내
 - `connect-ai.js` — 내 AI 연결 버튼과 할 일을 넘기는 링크
 - `task-state.js` — 막힘·확인 요청·고칠 점 판정 (화면과 AI 연결이 함께 사용)
 - `today.js` — 첫 화면: 내 할 일, 오늘 일정, 매일 두 줄
