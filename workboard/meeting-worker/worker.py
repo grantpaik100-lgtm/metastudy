@@ -142,7 +142,7 @@ def draft(api, room):
         text += api.tool("get_meeting", {"roomId": room["id"], "part": part})["transcript"]
     if len(text) < 200:
         return
-    done = subprocess.run([command, "-p", "--tools", "", "--strict-mcp-config", "--output-format", "text"],
+    done = subprocess.run([command, "-p", "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence", "--output-format", "text"],
                           input=f"{PROMPT}\n<회의록>\n{text}\n</회의록>", capture_output=True, text=True, timeout=600,
                           cwd=tempfile.gettempdir())
     if done.returncode:
