@@ -29,6 +29,7 @@ const clip=(r,extra={})=>{const c={id:randomUUID(),board_id:'t',room_id:r.id,aut
 const peerOf=(r,m=0)=>T.call_peers.push({id:randomUUID(),room_id:r.id,user_id:user.id,seen_at:ago(m),joined_at:ago(50)});
 const done=room('끝난 회의'),live=room('진행 중',{ended_at:null,recording:true}),written=room('사람이 정리함',{summary_version:1,summary:{overview:'사람'}});
 const left=room('녹음을 끄지 않고 나감',{ended_at:null,recording:true});peerOf(live);peerOf(left,40);clip(left,{started_at:ago(45),transcript:{segments:[]},transcript_version:1});
+const paused=room('녹음만 끄고 통화 중',{ended_at:null});peerOf(paused);clip(paused,{transcript:{segments:[]},transcript_version:1});
 const a=clip(done),b=clip(live,{started_at:ago(1)}),c=clip(written),gone=clip(done,{deleted_at:ago(1)}),edited=clip(done,{transcript:{segments:[{start:0,end:1,text:'사람이 고친 글 '.repeat(30)}]},transcript_version:1});
 const get=(path,{as=token,...o}={})=>fetch(origin+path,{...o,headers:{...(as?{Authorization:'Bearer '+as}:{}),'Content-Type':'application/json'}});
 const dir=mkdtempSync(join(tmpdir(),'worker-'));

@@ -156,15 +156,15 @@ export function createMeetings(store,env=process.env) {
   const rooms=await store.rows('rooms',{...scope,created_at:`gte.${new Date(clock-2*DAY).toISOString()}`,order:'created_at.desc',limit:20});
   const clips=await store.rows('media',{...scope,kind:'eq.audio',ready:'eq.true',deleted_at:'is.null',transcript:'is.null',select:'id,room_id,duration,transcript_version,started_at',order:'started_at.desc',limit:200});
   const waiting=new Set(clips.map(c=>c.room_id)),toSummarize=[],live=new Set();
-  // 녹음을 끄지 않고 모두 나간 회의는 녹음 표시가 남는다. 통화 중인 사람이 있을 때만 진행 중으로 본다.
-  for(const r of rooms)if(r.recording&&!r.ended_at&&(await livePeers(r.id,clock)).length)live.add(r.id);
+  // 녹음을 끄지 않고 모두 나가면 녹음 표시가 남는다. 표시가 아니라 통화 중인 사람이 있는지로 진행 중인지 본다.
+  for(const r of rooms)if(!r.ended_at&&(await livePeers(r.id,clock)).length)live.add(r.id);
   for(const r of rooms){
    if(r.summary_version!==0||live.has(r.id)||waiting.has(r.id))continue;
    const last=await store.first('media',{...scope,kind:'eq.audio',ready:'eq.true',room_id:`eq.${r.id}`,select:'started_at',order:'started_at.desc'});
-   // 종료를 누르지 않은 회의도 마지막 녹음에서 30분이 지나면 끝난 것으로 본다. 종료 직후에는 늦게 올라오는 조각을 2분 기다린다.
-   if(last&&(r.ended_at?Date.parse(r.ended_at)<clock-120000:Date.parse(last.started_at)<clock-1800000))toSummarize.push({id:r.id,title:r.title});
+   // 종료를 누르지 않은 회의도 모두 나가고 마지막 녹음에서 10분이 지나면 끝난 것으로 본다. 종료 직후에는 늦게 올라오는 조각을 2분 기다린다.
+   if(last&&(r.ended_at?Date.parse(r.ended_at)<clock-120000:Date.parse(last.started_at)<clock-600000))toSummarize.push({id:r.id,title:r.title});
   }
-  return {clips,recording:live.size>0,toSummarize};
+  return {clips,recording:rooms.some(r=>r.recording&&live.has(r.id)),toSummarize};
  }
  async function transcript(user,b) {
   const f=await media(b.mediaId);if(f.kind!=='audio')throw new HttpError(400,'음성 파일만 글로 변환할 수 있어요.');
