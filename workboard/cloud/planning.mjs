@@ -1,6 +1,8 @@
 import {HttpError} from './store.mjs';
 import {taskState} from '../task-state.js';
 import {koreaToday} from '../planning-dates.js';
+import {isStep,numberPlan} from '../plan-number.js';
+import {managerId,receivers,pollNotes,POSTS} from './posts.mjs';
 const uuid=v=>{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v||''))throw new HttpError(400,'항목 ID를 확인해주세요.');return v;};
 const text=(v,n,required=false)=>{if(typeof v!=='string'||v.length>n||(required&&!v.trim()))throw new HttpError(400,'입력한 내용의 길이를 확인해주세요.');return v.trim();};
 const version=v=>{if(!Number.isInteger(v)||v<0||v>2147483646)throw new HttpError(400,'조회한 버전이 필요해요.');return v;};
@@ -9,30 +11,55 @@ function date(v){if(v===''||v==null)return null;if(typeof v!=='string'||!/^\d{4}
 function time(v){if(v===''||v==null)return null;if(typeof v!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))throw new HttpError(400,'시간을 확인해주세요.');return v;}
 function link(v){const value=text(v||'',2000);if(!value)return '';try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error();return url.href;}catch{throw new HttpError(400,'관련 링크는 http 또는 https 주소로 입력해주세요.');}}
 const NOTES={idea:'제안을 남겼어요',blocked:'막혔어요',answer:'답을 남겼어요',result:'결과물을 올렸어요',fix:'고칠 점을 남겼어요'};
-export function createPlanning(store,{tell=async()=>{}}={}){
+const ONLY_MANAGER='목표와 단계는 정리하는 사람만 고칠 수 있어요. 바꾸고 싶은 점은 의견으로 남겨주세요.';
+export function createPlanning(store,{tell=async()=>{},env=process.env}={}){
  const scope={board_id:`eq.${store.boardId}`};
- async function experiment(id){const {board}=await store.snapshot();const found=board.experiments.find(e=>e.id===id);if(!found)throw new HttpError(404,'실험을 찾을 수 없어요.');return found;}
- async function list(){const [items,members,profiles,notes]=await Promise.all([store.rows('plan_items',{...scope,order:'created_at.asc',limit:1000}),store.rows('members',{enabled:'eq.true',select:'id,username'}),store.rows('profiles',{...scope,select:'user_id,display_name'}),recentNotes()]);return {items,notes,members:members.map(m=>({id:m.id,name:profiles.find(p=>p.user_id===m.id)?.display_name||m.username})),limitReached:items.length===1000,timeZone:'Asia/Seoul'};}
+ // Team-wide polls share the lab's tables under one fixed id.
+ async function experiment(id){if(id==='team')return {id,title:'팀 투표'};const {board}=await store.snapshot();const found=board.experiments.find(e=>e.id===id);if(!found)throw new HttpError(404,'실험을 찾을 수 없어요.');return found;}
+ // Only one person arranges the goals. Everyone else looks, and reports on the steps handed to them.
+ const manages=async user=>managerId(await store.rows('members',{enabled:'eq.true',select:'id',order:'created_at.asc'}),env)===user?.id;
+ const orderKey=`order|${store.boardId}`;
+ async function readOrder(){const row=await store.first('presence',{client_id:`eq.${orderKey}`,select:'editing'});try{return JSON.parse(row.editing)||{};}catch{return {};}}
+ const writeOrder=(user,order)=>store.rest('workboard_presence',{on_conflict:'client_id'},{method:'POST',prefer:'resolution=merge-duplicates,return=minimal',body:{board_id:store.boardId,client_id:orderKey,user_id:user.id,name:user.username,color:'#2563eb',editing:JSON.stringify(order),mode:null,seen_at:new Date().toISOString()}});
+ async function arrange(user,b){
+  if(!await manages(user))throw new HttpError(403,ONLY_MANAGER);
+  if(!Array.isArray(b?.ids)||!b.ids.length||b.ids.length>200)throw new HttpError(400,'순서를 다시 정해주세요.');
+  const ids=b.ids.map(uuid),parent=b.parentId?uuid(b.parentId):'',found=await store.rows('plan_items',{...scope,id:`in.(${ids.join(',')})`,select:'id,parent_id'});
+  if(new Set(ids).size!==ids.length||found.length!==ids.length||found.some(i=>(i.parent_id||'')!==parent))throw new HttpError(409,'그사이 단계가 바뀌었어요. 다시 옮겨주세요.');
+  await writeOrder(user,{...await readOrder(),[parent]:ids});return {ok:true};
+ }
+ // Do this one first. Whoever does the work decides; the person who arranges the goals may decide for anyone.
+ async function pin(user,b){
+  const item=await store.first('plan_items',{...scope,id:`eq.${uuid(b?.itemId)}`});if(!item||item.archived||item.kind==='event')throw new HttpError(404,'할 일을 찾을 수 없어요.');
+  if(item.owner_id!==user.id&&!await manages(user))throw new HttpError(403,'내가 맡은 일만 먼저로 고정할 수 있어요.');
+  const order=await readOrder(),first=(order.first||[]).filter(id=>id!==item.id);if(b.on===true)first.push(item.id);await writeOrder(user,{...order,first:first.slice(-100)});return {ok:true};
+ }
+ async function list(user){const [items,members,profiles,notes,order]=await Promise.all([store.rows('plan_items',{...scope,order:'created_at.asc',limit:1000}),store.rows('members',{enabled:'eq.true',select:'id,username',order:'created_at.asc'}),store.rows('profiles',{...scope,select:'user_id,display_name'}),recentNotes(),readOrder()]);const canManage=user?await manages(user):false;return {items,notes,order,canManage,members:members.map(m=>({id:m.id,name:profiles.find(p=>p.user_id===m.id)?.display_name||m.username})),limitReached:items.length===1000,timeZone:'Asia/Seoul'};}
  // The board still opens if cloud/tasks.sql has not been applied yet.
  async function recentNotes(){try{return await store.rows('plan_notes',{...scope,select:'item_id,author_id,kind,created_at',order:'created_at.desc',limit:1000});}catch(error){if(error instanceof HttpError)return [];throw error;}}
  // A phone that cannot be reached must never undo or block the saved change.
  async function inform(user,ids,item,action,tag){
   const to=[...new Set(ids)].filter(id=>id&&id!==user.id);if(!to.length)return;
-  try{const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});await tell(to,{title:`${profile?.display_name||user.username}님이 ${action}`,body:item.title,url:'/#todos/'+item.id,tag});}catch(error){console.error('Task notification failed',error?.status||error?.name);}
+  try{const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});await tell(to,{title:`${profile?.display_name||user.username}님이 ${action}`,body:item.title,url:item.path||'/#todos/'+item.id,tag});}catch(error){console.error('Task notification failed',error?.status||error?.name);}
  }
- async function notes(id){uuid(id);return {notes:await store.rows('plan_notes',{...scope,item_id:`eq.${id}`,select:'*',order:'created_at.asc',limit:300})};}
+ // A file handed over with a note is stored under the id of its note, so no extra column is needed.
+ async function notes(id){
+  uuid(id);const list=await store.rows('plan_notes',{...scope,item_id:`eq.${id}`,select:'*',order:'created_at.asc',limit:300}),ids=list.map(n=>n.id);
+  const files=ids.length?await store.rows('media',{...scope,id:`in.(${ids.join(',')})`,kind:'eq.attachment',ready:'eq.true',select:'id,name,mime,size,user_id'}):[];
+  return {notes:list.map(n=>{const f=files.find(f=>f.id===n.id&&f.user_id===n.author_id);return f?{...n,file:{id:f.id,name:f.name,mime:f.mime,size:Number(f.size)}}:n;})};
+ }
  async function note(user,b,channel='web'){
   const id=uuid(b?.id),kind=oneOf(b.kind,Object.keys(NOTES)),body=text(b.body,3000,true),url=link(b.url),document=text(b.document||'',60000);
-  if(kind==='result'&&!url&&!document)throw new HttpError(400,'결과물 링크나 내용을 넣어주세요.');
+  if(kind==='result'&&!url&&!document&&!await store.first('media',{...scope,id:`eq.${id}`,user_id:`eq.${user.id}`,kind:'eq.attachment',ready:'eq.true',select:'id'}))throw new HttpError(400,'결과 파일이나 링크를 넣어주세요.');
   const item=await store.first('plan_items',{...scope,id:`eq.${uuid(b.itemId)}`});
   if(!item||item.archived||item.kind==='event')throw new HttpError(404,'할 일을 찾을 수 없어요.');
   const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});
   const saved=await store.rest('workboard_plan_notes',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{id,board_id:store.boardId,item_id:item.id,author_id:user.id,author:profile?.display_name||user.username,channel,kind,body,url,...(document?{document}:{})}});
   if(!saved?.length){const old=await store.first('plan_notes',{...scope,id:`eq.${id}`});if(!old||old.author_id!==user.id||old.item_id!==item.id||old.kind!==kind||old.body!==body||old.url!==url||(old.document||'')!==document)throw new HttpError(409,'다른 글에 사용된 ID예요. 새 ID로 보내주세요.');return {ok:true,id,duplicate:true};}
-  await inform(user,[item.owner_id,item.created_by],item,NOTES[kind],'task-'+id);return {ok:true,id};
+  await inform(user,[item.owner_id,item.created_by],item,kind==='idea'&&body.startsWith('자료: ')?'자료를 넣었어요':NOTES[kind],'task-'+id);return {ok:true,id};
  }
  // What one person has to do, in the words of whoever gave it. This is what a connected AI reads first.
- const brief=(i,{items,notes,members})=>{const name=id=>members.find(m=>m.id===id)?.name||null,parent=items.find(p=>p.id===i.parent_id);return {id:i.id,title:i.title,why:i.why||'',done_when:i.done_when||'',notes:i.notes,url:i.url,status:i.status,state:taskState(i,notes),due_date:i.due_date,due_time:i.due_time,overdue:Boolean(i.due_date&&i.due_date<koreaToday()),given_by:name(i.created_by),owner:name(i.owner_id),part_of:parent?{title:parent.title,why:parent.why||'',done_when:parent.done_when||''}:null};};
+ const brief=(i,{items,notes,members,order})=>{const name=id=>members.find(m=>m.id===id)?.name||null,parent=items.find(p=>p.id===i.parent_id);return {id:i.id,step:numberPlan(items,order).get(i.id)||null,title:i.title,why:i.why||'',done_when:i.done_when||'',notes:i.notes,url:i.url,status:i.status,state:taskState(i,notes),due_date:i.due_date,due_time:i.due_time,overdue:Boolean(i.due_date&&i.due_date<koreaToday()),given_by:name(i.created_by),owner:name(i.owner_id),part_of:parent?{title:parent.title,why:parent.why||'',done_when:parent.done_when||''}:null};};
  async function mine(user){
   const data=await list(),open=data.items.filter(i=>!i.archived&&i.kind!=='event'&&['todo','doing'].includes(i.status)).sort((a,b)=>(a.due_date||'9999').localeCompare(b.due_date||'9999')||(a.status==='doing'?0:1)-(b.status==='doing'?0:1)),own=open.filter(i=>i.owner_id===user.id),state=i=>taskState(i,data.notes),show=i=>brief(i,data);
   return {me:data.members.find(m=>m.id===user.id)?.name||user.username,today:koreaToday(),timeZone:'Asia/Seoul',to_do:own.filter(i=>state(i)!=='review').map(show),waiting_for_review:own.filter(i=>state(i)==='review').map(show),needs_my_answer:open.filter(i=>i.created_by===user.id&&i.owner_id&&i.owner_id!==user.id&&['blocked','review'].includes(state(i))).map(show)};
@@ -58,26 +85,49 @@ export function createPlanning(store,{tell=async()=>{}}={}){
   if(kind==='event'&&!data.start_date&&!data.due_date)throw new HttpError(400,'공유할 일정의 날짜를 지정해주세요.');
   if(data.start_time&&!data.start_date||data.due_time&&!data.due_date)throw new HttpError(400,'시간을 넣으려면 날짜도 필요해요.');
   if(data.start_date&&data.due_date&&(data.start_date>data.due_date||data.start_date===data.due_date&&data.start_time&&data.due_time&&data.start_time>data.due_time))throw new HttpError(400,'종료는 시작보다 늦게 지정해주세요.');
-  const assigns=kind!=='event'&&data.owner_id&&data.owner_id!==user.id&&!data.archived&&['todo','doing'].includes(data.status),before=assigns?await store.first('plan_items',{...scope,id:`eq.${uuid(b.id)}`,select:'owner_id'}):null;
+  // Steps of the plan: whoever does one may move its status, nothing else.
+  const step=isStep(data),saved=kind==='event'?null:await store.first('plan_items',{...scope,id:`eq.${uuid(b.id)}`});
+  if((step||saved&&isStep(saved))&&!await manages(user)){
+   const same=saved&&Object.keys(data).every(k=>k==='status'||String(saved[k]??'').trim()===String(data[k]??'').trim());
+   if(!same||saved.owner_id!==user.id)throw new HttpError(403,ONLY_MANAGER);
+  }
+  const assigns=kind!=='event'&&data.owner_id&&data.owner_id!==user.id&&!data.archived&&['todo','doing'].includes(data.status),before=assigns?saved:null;
   const result=await store.rpc('workboard_save_plan_item',{p_board:store.boardId,p_id:uuid(b.id),p_version:version(b.expectedVersion),p_user:user.id,p_actor:user.username,p_channel:channel,p_value:data});
   if(result.error)throw new HttpError(409,({conflict:'다른 사람이 먼저 수정했어요. 최신 내용을 확인한 뒤 다시 저장해주세요.',kind:'항목 종류는 만든 뒤 바꿀 수 없어요.',parent:'같은 작업판의 올바른 상위 목표를 선택해주세요.',children:'하위 목표를 먼저 보관하거나 다른 목표로 옮겨주세요.'})[result.error]||'변경을 저장하지 못했어요.');
   if(assigns&&before?.owner_id!==data.owner_id)await inform(user,[data.owner_id],{id:b.id,title:data.title},'일을 맡겼어요','task-'+b.id);
   return result;
  }
+ // What this person is looking at. It lives in the presence table as one row per person and is only ever read back by that person.
+ const focusKey=user=>`focus|${store.boardId}|${user.id}`;
+ async function focus(user){
+  const row=await store.first('presence',{client_id:`eq.${focusKey(user)}`,user_id:`eq.${user.id}`,select:'editing,seen_at'}),item=row?.editing?await store.first('plan_items',{...scope,id:`eq.${row.editing}`}):null;
+  if(!item||item.archived)return {focus:null};
+  return {focus:{id:item.id,kind:item.kind,title:item.title,why:item.why||'',done_when:item.done_when||'',due_date:item.due_date,due_time:item.due_time,status:item.status,state:taskState(item,await recentNotes()),version:item.version,picked_at:row.seen_at,stale:Date.now()-Date.parse(row.seen_at)>30*60e3,
+   // Every field a save needs, so changing one never empties the others.
+   item:Object.fromEntries(['kind','parent_id','title','why','done_when','notes','owner_id','start_date','due_date','start_time','due_time','category','event_type','url','status','archived'].map(k=>[k,item[k]??null]))}};
+ }
+ async function setFocus(user,b){
+  const id=b?.itemId==null?null:uuid(b.itemId);if(id){const item=await store.first('plan_items',{...scope,id:`eq.${id}`,select:'id,archived'});if(!item||item.archived)throw new HttpError(404,'항목을 찾을 수 없어요.');}
+  await store.rest('workboard_presence',{on_conflict:'client_id'},{method:'POST',prefer:'resolution=merge-duplicates,return=minimal',body:{board_id:store.boardId,client_id:focusKey(user),user_id:user.id,name:user.username,color:'#2563eb',editing:id,mode:null,seen_at:new Date().toISOString()}});return {ok:true};
+ }
  async function history(id){uuid(id);return {changes:await store.rows('plan_edits',{...scope,item_id:`eq.${id}`,select:'actor,channel,before_value,after_value,created_at',order:'id.desc',limit:30})};}
  async function discussion(user,experimentId){
   const item=await experiment(experimentId);
   const [polls,feedback]=await Promise.all([store.rows('polls',{...scope,experiment_id:`eq.${item.id}`,order:'created_at.desc',limit:100}),store.rows('anonymous_feedback',{...scope,experiment_id:`eq.${item.id}`,select:'id,body',order:'id.asc',limit:500})]);
-  const votes=polls.length?await store.rows('votes',{poll_id:`in.(${polls.map(p=>p.id).join(',')})`,select:'poll_id,user_id,choice'}):[];
-  return {experiment:{id:item.id,title:item.title},polls:polls.map(p=>{const ownVotes=votes.filter(v=>v.poll_id===p.id);return {id:p.id,question:p.question,options:p.options,endsAt:p.ends_at,closed:p.closed||Boolean(p.ends_at&&Date.parse(p.ends_at)<=Date.now()),version:p.version,canClose:p.created_by===user.id,total:ownVotes.length,counts:p.options.map((_,i)=>ownVotes.filter(v=>v.choice===i).length),myChoice:ownVotes.find(v=>v.user_id===user.id)?.choice??null};}),feedback,feedbackLimitReached:feedback.length===500};
+  const votes=polls.length?await store.rows('votes',{poll_id:`in.(${polls.map(p=>p.id).join(',')})`,select:'poll_id,user_id,choice'}):[],notes=item.id==='team'?await pollNotes(store,polls.map(p=>p.id)):new Map();
+  return {experiment:{id:item.id,title:item.title},polls:polls.map(p=>{const ownVotes=votes.filter(v=>v.poll_id===p.id);return {id:p.id,question:p.question,createdAt:p.created_at,options:p.options,endsAt:p.ends_at,closed:p.closed||Boolean(p.ends_at&&Date.parse(p.ends_at)<=Date.now()),version:p.version,canClose:p.created_by===user.id,createdBy:p.created_by,to:notes.get(p.id)?.to||null,sample:notes.get(p.id)?.sample===true,voters:ownVotes.map(v=>v.user_id),total:ownVotes.length,counts:p.options.map((_,i)=>ownVotes.filter(v=>v.choice===i).length),myChoice:ownVotes.find(v=>v.user_id===user.id)?.choice??null};}),feedback,feedbackLimitReached:feedback.length===500};
  }
  async function createPoll(user,b){
   await experiment(b.experimentId);const id=uuid(b.id),question=text(b.question,200,true);
   if(!Array.isArray(b.options)||b.options.length<2||b.options.length>6)throw new HttpError(400,'선택지는 2~6개로 적어주세요.');
   const options=b.options.map(v=>text(v,120,true));if(new Set(options.map(v=>v.toLowerCase())).size!==options.length)throw new HttpError(400,'선택지를 서로 다르게 적어주세요.');
   let endsAt=null;if(b.endsAt){if(typeof b.endsAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{3})?)?(Z|\+09:00)$/.test(b.endsAt)||!Number.isFinite(Date.parse(b.endsAt))||Date.parse(b.endsAt)<=Date.now())throw new HttpError(400,'투표 마감은 현재보다 이후로 지정해주세요.');date(b.endsAt.slice(0,10));time(b.endsAt.slice(11,16));endsAt=new Date(b.endsAt).toISOString();}
+  const members=b.experimentId==='team'?await store.rows('members',{enabled:'eq.true',select:'id'}):[],to=b.experimentId==='team'?receivers(b.to,members,user):null;
+  // Written before the vote itself: a vote must never appear without saying whom it is for.
+  if(to)await store.rest('workboard_chat',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=minimal',body:{id,board_id:store.boardId,channel:POSTS,room_id:null,user_id:user.id,author:user.username,text:'',reply_to:null,attachments:[{kind:'poll',to}]}});
   const rows=await store.rest('workboard_polls',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{id,board_id:store.boardId,experiment_id:b.experimentId,question,options,ends_at:endsAt,created_by:user.id}});
   if(!rows.length){const old=await store.first('polls',{...scope,id:`eq.${id}`});if(!old||old.created_by!==user.id||old.experiment_id!==b.experimentId||old.question!==question||JSON.stringify(old.options)!==JSON.stringify(options)||(old.ends_at?Date.parse(old.ends_at):null)!==(endsAt?Date.parse(endsAt):null))throw new HttpError(409,'다른 요청에 사용된 투표 ID예요.');}
+  else if(b.experimentId==='team')await inform(user,to||members.map(m=>m.id),{title:question,path:'/#todos/vote/'+id},'투표를 만들었어요','poll-'+id);
   return {ok:true,id};
  }
  async function vote(user,b){
@@ -91,5 +141,5 @@ export function createPlanning(store,{tell=async()=>{}}={}){
   const rows=await store.rest('workboard_anonymous_feedback',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{id,board_id:store.boardId,experiment_id:b.experimentId,body}});
   if(!rows.length){const old=await store.first('anonymous_feedback',{...scope,id:`eq.${id}`,select:'experiment_id,body'});if(!old||old.experiment_id!==b.experimentId||old.body!==body)throw new HttpError(409,'다른 의견에 사용된 요청 ID예요.');}return {ok:true};
  }
- return {list,save,notes,note,mine,start,submit,history,discussion,createPoll,vote,closePoll,feedback};
+ return {arrange,pin,list,focus,setFocus,save,notes,note,mine,start,submit,history,discussion,createPoll,vote,closePoll,feedback};
 }

@@ -9,7 +9,9 @@ export function cronAuthorized(header,secret) {
  const a=Buffer.from(header||''),b=Buffer.from(`Bearer ${secret||''}`);
  return Boolean(secret)&&a.length===b.length&&timingSafeEqual(a,b);
 }
-export function createMeetings(store,env=process.env) {
+// 모두 나가고 이만큼 아무도 돌아오지 않으면 회의가 끝난 것으로 본다. 새로고침이나 잠깐 끊긴 연결은 끝이 아니다.
+const EMPTY=600000;
+export function createMeetings(store,env=process.env,{tell}={}) {
  const scope={board_id:`eq.${store.boardId}`};
  async function storage(path,{method='GET',body,headers={}}={}) {
   const response=await fetch(`${env.SUPABASE_URL}/storage/v1/${path}`,{method,headers:{apikey:env.SUPABASE_SERVICE_ROLE_KEY,Authorization:`Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,...headers},body,signal:AbortSignal.timeout(20000)});
@@ -44,6 +46,8 @@ export function createMeetings(store,env=process.env) {
   if(before){if(!Number.isFinite(Date.parse(before)))throw new HttpError(400,'이전 메시지 시간을 확인해주세요.');query.created_at=`lt.${before}`;}
   const messages=await store.rows('chat',query);return {messages:messages.reverse(),hasMore:messages.length===100};
  }
+ // The daily two lines may be corrected by whoever wrote them, on the same day.
+ async function editCheckin(user,b){const body=text(b?.text||'',6000);if(!body)throw new HttpError(400,'오늘 한 것을 적어주세요.');const rows=await store.patch('chat',{...scope,id:`eq.${uuid(b.id)}`,user_id:`eq.${user.id}`,channel:'eq.체크인',created_at:`gt.${new Date(Date.now()-864e5).toISOString()}`},{text:body});if(!rows?.length)throw new HttpError(404,'고칠 두 줄을 찾지 못했어요.');return {ok:true};}
  async function send(user,b) {
   const id=uuid(b.id),channel=b.roomId?'회의':b.channel||'일반';
   if(b.roomId)await room(b.roomId);else if(!CHANNELS.includes(channel))throw new HttpError(400,'채널을 확인해주세요.');
@@ -62,6 +66,29 @@ export function createMeetings(store,env=process.env) {
   if(existing){if(existing.created_by!==user.id||existing.board_id!==store.boardId||existing.title!==title)throw new HttpError(409,'이미 사용한 회의 ID입니다.');return {room:existing};}
   return {room:(await store.insert('rooms',{id,board_id:store.boardId,title,created_by:user.id}))[0]};
  }
+ // 회의의 시작과 끝을 팀에 알린다. (room_id,stage)가 하나뿐이라 동시에 들어오거나 다시 들어와도 한 번만 간다. 개인 설정으로 끌 수 없다.
+ async function announce(r,stage,actor) {
+  const title=`${stage==='started'?'회의가 시작됐어요':'회의가 끝났어요'} · ${r.title}`;
+  try{
+   const [notice]=await store.rest('workboard_meeting_notices',{on_conflict:'room_id,stage'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{board_id:store.boardId,room_id:r.id,stage,title}})||[];
+   if(!notice)return false;
+   if(actor)await readNotice(actor,{id:notice.id});
+   const people=await store.rows('members',{enabled:'eq.true',select:'id'});
+   await tell?.(people.map(p=>p.id).filter(id=>id!==actor?.id),{title:title.split(' · ')[0],body:r.title,url:'/#meetings/'+r.id,tag:'room-'+r.id});return true;
+  }catch(error){console.error('회의 알림을 보내지 못했어요.',error.message);return false;} // 알림 때문에 회의에 못 들어가면 안 된다.
+ }
+ // 종료를 누르지 않고 모두 나가거나 창을 닫은 회의를 5분마다 도는 예약 작업이 마무리한다.
+ async function closeEmpty(clock=Date.now()) {
+  const rooms=await store.rows('rooms',{...scope,ended_at:'is.null',limit:200});if(!rooms.length)return 0;
+  const started=await store.rows('meeting_notices',{...scope,stage:'eq.started',room_id:`in.(${rooms.map(r=>r.id).join(',')})`,select:'room_id'}),ids=new Set(started.map(n=>n.room_id));let closed=0;
+  for(const r of rooms.filter(r=>ids.has(r.id))){
+   const last=await store.first('call_peers',{room_id:`eq.${r.id}`,order:'seen_at.desc'});if(!last||Date.parse(last.seen_at)>clock-EMPTY)continue;
+   const [done]=await store.patch('rooms',{...scope,id:`eq.${r.id}`,ended_at:'is.null'},{ended_at:new Date(clock).toISOString(),recording:false});
+   // 오래전에 비어 있던 옛 회의는 조용히 닫는다. 뒤늦은 알림은 사람을 헷갈리게만 한다.
+   if(done){if(Date.parse(last.seen_at)>clock-60*60000)await announce(done,'ended');closed++;}
+  }
+  return closed;
+ }
  async function updateRoom(user,b) {
   const r=await room(b.roomId);const fields={};
   if(b.action==='end'){fields.ended_at=r.ended_at||now();fields.recording=false;}
@@ -71,7 +98,10 @@ export function createMeetings(store,env=process.env) {
    const {board}=await store.snapshot(),ids=new Set(board.spatial.nodes.map(n=>n.id));
    if(b.links.some(id=>!ids.has(id)))throw new HttpError(400,'작업판 항목을 선택해주세요.');fields.links=[...new Set(b.links)];
   }else throw new HttpError(400,'지원하지 않는 회의 변경입니다.');
-  return {room:(await store.patch('rooms',{...scope,id:`eq.${r.id}`},fields))[0]};
+  const saved=(await store.patch('rooms',{...scope,id:`eq.${r.id}`},fields))[0];
+  // 아무도 들어오지 않은 회의방을 닫은 것은 회의가 끝난 것이 아니다.
+  if(b.action==='end'&&!r.ended_at&&await store.first('call_peers',{room_id:`eq.${r.id}`}))await announce(r,'ended',user);
+  return {room:saved};
  }
  async function summary(user,b,channel='web') {
   const r=await room(b.roomId);
@@ -88,8 +118,10 @@ export function createMeetings(store,env=process.env) {
    if(result.error)throw new HttpError(409,({full:'통화는 세 명까지 입장할 수 있어요.',duplicate:'다른 창에서 이미 통화 중이에요. 먼저 나가주세요.',closed:'끝난 회의입니다.'})[result.error]||'통화에 입장하지 못했어요.');
    // 빈 통화에 처음 들어온 사람이 회의를 시작한 것이므로 녹음을 켠다. 통화 중에 누가 끄면, 뒤에 들어온 사람이 다시 켜지 않는다.
    if(!r.recording&&(await livePeers(r.id))[0]?.id===id)r=(await store.patch('rooms',{...scope,id:`eq.${r.id}`,ended_at:'is.null'},{recording:true}))[0]||r;
+   await announce(r,'started',user);
   }else if(b.action==='leave'){
-   await store.patch('call_peers',{id:`eq.${id}`,room_id:`eq.${r.id}`,user_id:`eq.${user.id}`},{seen_at:'1970-01-01T00:00:00.000Z',sharing:false,muted:true});return {ok:true};
+   // 바로 나간 것으로 보이면서, 언제까지 있었는지는 남는다.
+   await store.patch('call_peers',{id:`eq.${id}`,room_id:`eq.${r.id}`,user_id:`eq.${user.id}`},{seen_at:new Date(Date.now()-60000).toISOString(),sharing:false,muted:true});return {ok:true};
   }else{
    await peer(user,id,r.id);
    if(b.action==='signal'){
@@ -216,5 +248,5 @@ export function createMeetings(store,env=process.env) {
   await store.remove('rooms',{...scope,id:`eq.${r.id}`});
   return {ok:true,deleted:{id:r.id,title:r.title,files:files.length,by:user.username}};
  }
- return {list,detail,forAi,chat,send,createRoom,updateRoom,deleteRoom,summary,call,upload,prepareFile,completeFile,download,pending,transcript,notices,readNotice,maintenance};
+ return {closeEmpty,list,detail,forAi,chat,send,editCheckin,createRoom,updateRoom,deleteRoom,summary,call,upload,prepareFile,completeFile,download,pending,transcript,notices,readNotice,maintenance};
 }

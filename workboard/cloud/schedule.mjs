@@ -1,15 +1,29 @@
 // Weekly availability and phone reminders. All dates and times are Asia/Seoul.
 import {HttpError} from './store.mjs';
 import {koreaToday} from '../planning-dates.js';
+import {wall,instant,HOME} from '../my-time.js';
+import {prefsKey,readPrefs} from './prefs.mjs';
 import {sendPush,validEndpoint,validKeys} from './push.mjs';
+import {pollNotes} from './posts.mjs';
 const MINUTE=60000,DAY=86400000;
-export const FIRST_HOUR=9,LAST_HOUR=23,MEETING_LEAD=30,CHECKIN_FROM=21*60+30,CHECKIN_UNTIL=22*60;
+export const FIRST_HOUR=9,LAST_HOUR=23,MEETING_LEAD=30;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuid=v=>{if(typeof v!=='string'||!UUID.test(v))throw new HttpError(400,'항목 ID를 확인해주세요.');return v.toLowerCase();};
 export function cleanSlots(value){
  if(!Array.isArray(value)||value.length>7*24||!value.every(v=>Number.isInteger(v)&&v>=0&&v<7*24&&v%24>=FIRST_HOUR&&v%24<=LAST_HOUR))throw new HttpError(400,'가능한 시간을 다시 골라주세요.');
  return [...new Set(value)].sort((a,b)=>a-b);
 }
+// A reminder rings once on each chosen day, by the clock where that person is. Up to 30 minutes late is still useful.
+export function dueReminders(prefs,clock){
+ const now=wall(clock,prefs.zone),minute=t=>Number(t.slice(0,2))*60+Number(t.slice(3)),list=[];
+ for(const back of [0,1]){
+  const date=new Date(Date.parse(now.date)-back*DAY).toISOString().slice(0,10);
+  for(const r of prefs.reminders){const late=minute(now.time)+back*1440-minute(r.time);if(r.on&&late>=0&&late<30&&r.days.includes(new Date(date).getUTCDay())&&Date.parse(r.since)<=instant(date,r.time,prefs.zone)+59999)list.push({...r,date});}
+ }
+ return list;
+}
+// People who have not voted hear once more, 3 hours before the end or halfway through a short poll.
+export const pollLead=p=>Math.min(180*MINUTE,(Date.parse(p.ends_at)-Date.parse(p.created_at))/2);
 export function createSchedule(store,{env=process.env,origin='',request=fetch}={}){
  const scope={board_id:`eq.${store.boardId}`};
  const vapid=env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY?{publicKey:env.VAPID_PUBLIC_KEY,privateKey:env.VAPID_PRIVATE_KEY,subject:origin}:null;
@@ -43,7 +57,7 @@ export function createSchedule(store,{env=process.env,origin='',request=fetch}={
  }
  async function test(user){
   ready();const devices=await store.rows('push_subscriptions',{...scope,user_id:`eq.${user.id}`});
-  const results=await deliver(devices,{title:'알림이 잘 와요',body:'회의 30분 전과 평일 밤 두 줄 쓸 시간에 알려드릴게요.',url:'/#todos/time',tag:'test'},300);
+  const results=await deliver(devices,{title:'알림이 잘 와요',body:'팀원이 말을 걸거나 회의가 가까워지면 알려드릴게요.',url:'/#todos/time',tag:'test'},300);
   if(!results.includes('sent'))throw new HttpError(409,'알림을 보낸 기기가 없어요. 이 기기에서 알림을 다시 켜주세요.');
   return {ok:true,sent:results.filter(r=>r==='sent').length};
  }
@@ -103,22 +117,29 @@ export function createSchedule(store,{env=process.env,origin='',request=fetch}={
  // Used by other features to reach specific teammates; people without a device are skipped.
  async function tell(ids,message){
   if(!vapid)return;const [people,devices]=await Promise.all([members(),store.rows('push_subscriptions',{...scope,limit:200})]);
-  await deliver(devices.filter(d=>ids.includes(d.user_id)&&people.some(p=>p.id===d.user_id)),message,14400);
+  const to=devices.filter(d=>ids.includes(d.user_id)&&people.some(p=>p.id===d.user_id)),results=await deliver(to,message,14400),again=to.filter((_,i)=>results[i]==='failed');
+  if(again.length)await deliver(again,message,14400);
  }
+ // Personal reminders and polls are extras: if they cannot be read, meeting reminders still go out.
+ const optional=async(table,query)=>{try{return await store.rows(table,query);}catch(error){if(!(error instanceof HttpError))throw error;return [];}};
  // Called every five minutes. A claimed key makes repeated or overlapping runs send once.
  async function run(clock=Date.now()){
   ready();const today=koreaToday(new Date(clock)),tomorrow=koreaToday(new Date(clock+DAY)),jobs=[];
   const [people,devices,events]=await Promise.all([members(),store.rows('push_subscriptions',{...scope,limit:200}),store.rows('plan_items',{...scope,kind:'eq.event',event_type:'eq.회의',archived:'eq.false',start_date:`in.(${today},${tomorrow})`})]);
   const active=devices.filter(d=>people.some(p=>p.id===d.user_id)),users=[...new Set(active.map(d=>d.user_id))];
+  const prefs=users.length?await optional('presence',{...scope,client_id:`in.(${users.map(u=>prefsKey(store.boardId,u)).join(',')})`,select:'user_id,editing'}):[],of=user=>readPrefs(prefs.find(p=>p.user_id===user));
+  const mine=(user,ms)=>{const here=wall(ms,of(user).zone).time,home=wall(ms,HOME).time;return here===home?home:`${here} (한국 ${home})`;};
+  for(const user of users)for(const r of dueReminders(of(user),clock))jobs.push({user,key:`remind:${r.id}:${r.date}:${user}`,ttl:1800,message:{title:r.text,body:`${r.time} 반복 알림`,url:'/#todos/setup',tag:'remind-'+r.id}});
   for(const e of events){
    if(!e.start_time||['done','cancelled'].includes(e.status))continue;
    const left=Date.parse(`${e.start_date}T${e.start_time}:00+09:00`)-clock;if(left<=0||left>MEETING_LEAD*MINUTE)continue;
-   for(const user of users)jobs.push({user,key:`meeting:${e.id}:${e.start_date}T${e.start_time}:${user}`,ttl:Math.ceil(left/1000),message:{title:`${e.start_time} 회의 · ${Math.ceil(left/MINUTE)}분 전`,body:e.title,url:'/#todos/'+e.id,tag:'meeting-'+e.id}});
+   for(const user of users)jobs.push({user,key:`meeting:${e.id}:${e.start_date}T${e.start_time}:${user}`,ttl:Math.ceil(left/1000),message:{title:`${mine(user,clock+left)} 회의 · ${Math.ceil(left/MINUTE)}분 전`,body:e.title,url:'/#todos/'+e.id,tag:'meeting-'+e.id}});
   }
-  const midnight=Date.parse(today+'T00:00:00+09:00'),minute=(clock-midnight)/MINUTE,weekday=new Date(today).getUTCDay();
-  if(minute>=CHECKIN_FROM&&minute<CHECKIN_UNTIL&&weekday>0&&weekday<6){
-   const posts=await store.rows('chat',{...scope,channel:'eq.체크인',room_id:'is.null',reply_to:'is.null',created_at:`gte.${new Date(midnight).toISOString()}`,select:'user_id'});
-   for(const user of users)if(!posts.some(p=>p.user_id===user))jobs.push({user,key:`checkin:${today}:${user}`,ttl:Math.ceil((CHECKIN_UNTIL-minute)*60),message:{title:'오늘 두 줄 남길 시간이에요',body:'오늘 한 것, 막힌 것을 밤 10시까지 적어주세요.',url:'/#chat/체크인',tag:'checkin'}});
+  const ending=(await optional('polls',{...scope,experiment_id:'eq.team',closed:'eq.false',ends_at:`gt.${new Date(clock).toISOString()}`})).filter(p=>Date.parse(p.ends_at)-clock<=pollLead(p));
+  if(ending.length){
+   const votes=await store.rows('votes',{poll_id:`in.(${ending.map(p=>p.id).join(',')})`,select:'poll_id,user_id'});
+   const notes=await pollNotes(store,ending.map(p=>p.id));
+   for(const p of ending)for(const user of users)if((!notes.get(p.id)?.to||p.created_by===user||notes.get(p.id).to.includes(user))&&!votes.some(v=>v.poll_id===p.id&&v.user_id===user))jobs.push({user,key:`poll:${p.id}:${user}`,ttl:Math.ceil((Date.parse(p.ends_at)-clock)/1000),message:{title:'아직 투표하지 않았어요',body:`${p.question} · ${mine(user,Date.parse(p.ends_at))} 마감`,url:'/#todos/vote/'+p.id,tag:'poll-'+p.id}});
   }
   let sent=0,failed=0;
   for(const job of jobs){
@@ -129,7 +150,7 @@ export function createSchedule(store,{env=process.env,origin='',request=fetch}={
    else if(results.includes('failed')){failed++;await store.remove('push_sent',{...scope,key:`eq.${job.key}`});}
   }
   await store.remove('push_sent',{...scope,created_at:`lt.${new Date(clock-30*DAY).toISOString()}`});
-  // Last, so a problem here never holds back the meeting and check-in reminders above.
+  // Last, so a problem here never holds back the meeting reminders above.
   let announced=null;try{announced=await runAnnouncements(clock);}catch(error){if(!(error instanceof HttpError))throw error;}
   return {ok:true,sent,failed,announced};
  }

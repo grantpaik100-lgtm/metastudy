@@ -8,6 +8,7 @@ test-output/
 *.md
 test-*
 server.mjs
+preview-local.mjs
 create-seed.mjs
 cloud/schema.sql
 cloud/provision.mjs

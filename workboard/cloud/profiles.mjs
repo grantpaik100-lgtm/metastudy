@@ -11,7 +11,11 @@ function imageData(value){
   if(!valid||bytes.length>256*1024||bytes.length<16)throw new HttpError(400,'이미지 파일을 확인해주세요.');
   return value;
 }
-export function createProfiles(store){
+// What the team calls each other, from a server setting so no name is in the code: WORKBOARD_NICKNAMES={"<member id>":["<nickname>","blue|orange|green"]}
+const COLORS=['blue','orange','green'];
+function nicknames(env){try{const v=JSON.parse(env.WORKBOARD_NICKNAMES||'{}');return v&&typeof v==='object'?v:{};}catch{return {};}}
+export function createProfiles(store,env=process.env) {
+  const nicks=nicknames(env),called=(id,i)=>{const [name,color]=Array.isArray(nicks[id])?nicks[id]:[];return {nick:typeof name==='string'&&name?name.slice(0,20):null,color:COLORS.includes(color)?color:COLORS[i]||null};};
   const scope={board_id:`eq.${store.boardId}`};
   function present(row,member){
     const image=kind=>`/api/profiles/image?user=${member.id}&kind=${kind}&v=${row.version}`;
@@ -19,7 +23,7 @@ export function createProfiles(store){
   }
   async function list(){
     const [rows,members]=await Promise.all([store.rows('profiles',{...scope,select:columns}),store.rows('members',{enabled:'eq.true',select:'id,username',order:'created_at.asc'})]);
-    return {profiles:members.map(m=>present(rows.find(p=>p.user_id===m.id),m))};
+    return {profiles:members.map((m,i)=>({...present(rows.find(p=>p.user_id===m.id),m),...called(m.id,i)}))};
   }
   async function save(user,input){
     if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['displayName','photoData','characterData','companionEnabled','expectedVersion'].includes(k)))throw new HttpError(400,'내 프로필의 설정만 변경할 수 있어요.');
