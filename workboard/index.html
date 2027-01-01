@@ -10,11 +10,12 @@
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./collab.css" />
   <link rel="stylesheet" href="./meetings.css" />
-<link rel="stylesheet" href="./profiles.css"><link rel="stylesheet" href="./virtual-room.css"><link rel="stylesheet" href="./planning.css"><link rel="stylesheet" href="./shell.css"></head>
+<link rel="stylesheet" href="./profiles.css"><link rel="stylesheet" href="./virtual-room.css"><link rel="stylesheet" href="./planning.css"><link rel="stylesheet" href="./shell.css">  <script>try{document.documentElement.dataset.theme=localStorage.getItem('workboard-theme')||'purple';}catch(e){}</script>
+</head>
 <body>
   <div class="app-shell">
     <aside class="sidebar" aria-label="작업판 메뉴">
-      <a class="brand" href="#today" aria-label="오늘 화면으로">
+      <a class="brand" href="#today" aria-label="할 일 화면으로">
         <span class="brand-mark">✳</span>
         <span><strong>스터디메타</strong><small>워크스페이스</small></span>
       </a>
@@ -31,6 +32,7 @@
           <div id="collab-presence" class="collab-presence"></div>
           <details class="more-menu"><summary class="ghost-button" aria-label="더보기">⋯</summary><div>
           <a href="/account.html">내 프로필 · AI 연결</a>
+          <a href="#todos/setup">내 설정 · 색 · 시간대 · 알림</a>
           <button data-action="ai-guide">AI와 함께 쓰는 방법</button>
           <button data-action="export">제품 자료 내보내기</button>
           <button data-action="import">제품 자료 불러오기</button></div></details>
@@ -38,7 +40,7 @@
         </div>
       </header>
       <nav id="subnav" class="subnav" aria-label="이 메뉴 안의 화면" hidden></nav>
-      <main id="app" tabindex="-1"></main>
+      <main id="app" tabindex="-1"><p id="opening" class="opening">여는 중이에요…</p></main>
     </div>
   </div>
   <dialog id="editor" class="editor-dialog" aria-labelledby="editor-title">
@@ -49,6 +51,19 @@
     </form>
   </dialog>
   <div id="toast" role="status"></div>
-  <script type="module" src="./app.js"></script><script type="module" src="./companion.js"></script>
+  <script>
+    // Plain script on purpose: it still works when the modules below cannot start.
+    window.__openFailed=function(error){
+      var box=document.getElementById('opening');if(!box)return;
+      box.textContent='';
+      var title=document.createElement('strong'),why=document.createElement('small'),again=document.createElement('button');
+      title.textContent='화면을 열지 못했어요';
+      why.textContent=error?String(error.message||error).slice(0,200):'연결이 느리거나 끊긴 것 같아요.';
+      again.type='button';again.className='primary-button';again.textContent='다시 열기';again.onclick=function(){location.reload();};
+      box.append(title,why,again);
+    };
+    setTimeout(function(){if(!window.__opened)window.__openFailed();},10000);
+  </script>
+  <script type="module" src="./boot.js"></script>
 </body>
 </html>

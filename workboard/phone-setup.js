@@ -1,4 +1,5 @@
 // Putting the workspace on a phone and turning notifications on, next to "내 AI" on the first screen. Shows only the steps this device still needs.
+import {copied} from './done-mark.js';
 import {teamApi} from './team-api.js';
 import {identity} from './transport.js';
 import {escapeProfile as esc} from './profiles.js';
@@ -6,6 +7,7 @@ import {pushState,pushAction,standalone,apple} from './push-client.js';
 const android=()=>/Android/.test(navigator.userAgent),phone=()=>apple()||android();
 // Links opened inside a chat app can be read there, but not installed or notified.
 const inApp=()=>/KAKAOTALK|Instagram|NAVER\(inapp|FBAN|FBAV|\bLine\//i.test(navigator.userAgent);
+export const phoneReady=()=>push?push==='on':null;
 let install=null,card=null,shown='',members=[],push='';
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();install=e;draw();});
 addEventListener('appinstalled',()=>{install=null;draw();});
@@ -15,7 +17,7 @@ const address=()=>`<code>${esc(location.origin)}</code><button type="button" dat
 const button=(action,label,main)=>`<button type="button" data-phone="${action}"${main?' class="primary-button"':''}>${label}</button>`;
 const team=()=>members.length?`<p class="phone-team">${members.map(m=>`<span data-done="${m.notificationsOn}">${esc(m.name)} ${m.notificationsOn?'알림 켬':'알림 꺼짐'}</span>`).join('')}</p>`:'';
 function body(){
- const when='<p>할 일을 맡거나 답이 오면, 회의 30분 전에, 평일 밤 두 줄을 안 썼을 때 알려줘요.</p>';
+ const when='<p>팀원이 말을 걸거나 답했을 때, 회의 30분 전과 회의가 시작하고 끝날 때 알려줘요.</p>';
  if(inApp())return `<p>지금은 다른 앱 안에서 열려 있어서 알림을 켤 수 없어요. ${apple()?'공유 버튼에서 <b>Safari</b>를 골라':'더보기 메뉴에서 <b>다른 브라우저로 열기</b>를 눌러'} 다시 열어주세요.</p>${address()}`;
  if(push==='on')return `<p>이 기기로 알림을 받고 있어요.</p><div class="phone-actions">${button('test','시험 알림')}${install&&!standalone()?button('install','앱으로 설치'):''}${button('off','끄기')}</div>`;
  if(push==='install')return when+ios;
@@ -38,7 +40,7 @@ export function phoneCard(element){
  card.addEventListener('click',async e=>{
   const b=e.target.closest('[data-phone]');if(!b)return;const action=b.dataset.phone;b.disabled=true;say('');
   try{
-   if(action==='copy'){try{await navigator.clipboard.writeText(location.origin);say('주소를 복사했어요.');}catch{say('복사하지 못했어요. 주소를 길게 눌러 선택해 주세요.');}}
+   if(action==='copy'){try{await navigator.clipboard.writeText(location.origin);copied(b,'주소를 복사했어요.');}catch{say('복사가 안 됐어요. 주소를 길게 눌러 선택해 주세요.');}}
    else if(action==='install'){const ask=install;install=null;await ask?.prompt();draw();}
    else{const done=await pushAction(action);say(done||(action==='on'?'알림을 켰어요. 시험 알림을 눌러 확인해보세요.':'이 기기의 알림을 껐어요.'));if(action!=='test')await refreshPhone().catch(()=>{});}
   }catch(error){say(error.message);await refreshPhone().catch(()=>{});}finally{b.disabled=false;}

@@ -163,6 +163,7 @@ AI에게 시작할 때 전달할 요청 예시:
 4. Vercel 프로젝트의 루트는 이 `workboard/` 디렉터리다. 서버용 환경변수는
    `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WORKBOARD_URL`, `WORKBOARD_BOARD_ID`다.
    `WORKBOARD_USERNAMES`는 로컬 계정 생성용이며 배포 환경에 필요 없다.
+   부르는 이름과 색 `WORKBOARD_NICKNAMES`, 목표를 고치는 사람 `WORKBOARD_OWNER_ID`는 프로젝트 설정에 저장돼 있지 않으면 배포할 때마다 `--env`로 함께 넣는다. 실제 값은 저장소에 적지 않는다.
 5. `node test-cloud.mjs`, `node test-spatial.mjs`, `node test-profiles.mjs`, `node test-planning.mjs`를 실행하고 `vercel deploy --prod`로 배포한다. 프로필 검증은 별도 계정과 작업판에서 이미지 저장·권한·실제 통화·공유 화면·퇴장 경쟁 상황을 확인하고 정리한다.
 
 배포 파일에는 명시한 `cloud/assets.mjs`의 화면·스타일·스크립트·음성인식 실행 파일와 서버 코드만 포함된다. `private/`, `.env*`, `data/`, 테스트 결과,

@@ -10,11 +10,12 @@ import {randomUUID} from 'node:crypto';
 import {createHandler} from './cloud/handler.mjs';
 import {createAuth} from './cloud/auth.mjs';
 import {createMeetings} from './cloud/meetings.mjs';
-const T={rooms:[],media:[],members:[],sessions:[],chat:[],call_peers:[],call_signals:[],meeting_edits:[]},value=v=>v===null||v===undefined?'null':String(v);
+const T={rooms:[],media:[],members:[],sessions:[],chat:[],call_peers:[],call_signals:[],meeting_edits:[],meeting_notices:[],meeting_reads:[]},value=v=>v===null||v===undefined?'null':String(v);
 const match=(row,q)=>Object.entries(q).every(([k,c])=>{if(['order','limit','select','on_conflict'].includes(k))return true;const [,op,x]=/^(\w+)\.(.*)$/s.exec(c);const v=value(row[k]);
- if(op==='eq'||op==='is')return v===x;if(op==='gt')return v>x;if(op==='gte')return v>=x;if(op==='lt')return v<x;throw new Error('filter '+c);});
+ if(op==='eq'||op==='is')return v===x;if(op==='gt')return v>x;if(op==='gte')return v>=x;if(op==='lt')return v<x;if(op==='in')return x.slice(1,-1).split(',').includes(v);throw new Error('filter '+c);});
 const rows=async(t,q)=>{let r=T[t].filter(x=>match(x,q));const [key,dir]=(q.order||'').split(',')[0].split('.');if(key)r=r.toSorted((a,b)=>(value(a[key])<value(b[key])?-1:1)*(dir==='desc'?-1:1));return structuredClone(r.slice(0,q.limit||1000));};
 const store={boardId:'t',rows,first:async(t,q)=>(await rows(t,{...q,limit:1}))[0]||null,
+ rest:async(p,q,{body})=>{const t=p.replace('workboard_',''),keys=q.on_conflict.split(',');if(T[t].some(x=>keys.every(k=>x[k]===body[k])))return [];const row={id:randomUUID(),created_at:new Date().toISOString(),...body};T[t].push(row);return [row];},
  insert:async(t,b)=>{T[t].push(...[b].flat().map(x=>t==='sessions'?{consumed:false,...x}:x));return [b].flat();},patch:async(t,q,b)=>T[t].filter(x=>match(x,q)).map(x=>Object.assign(x,b)),
  rpc:async(name,a)=>{if(name==='workboard_rate_limit')return true;if(name==='workboard_join_call'){T.call_peers.push({id:a.p_peer,room_id:a.p_room,user_id:a.p_user,seen_at:new Date().toISOString(),joined_at:new Date(Date.now()+T.call_peers.length).toISOString()});return {ok:true};}const r=T.rooms.find(r=>r.id===a.p_room&&r.summary_version===a.p_version);if(!r)return false;Object.assign(r,{summary:a.p_value,summary_version:a.p_version+1,summary_by:a.p_actor});return true;}};
 const audio=process.env.TEST_AUDIO?readFileSync(process.env.TEST_AUDIO):Buffer.from('audio');
@@ -48,6 +49,22 @@ try{
  const one=await enter();assert.equal(one.room.recording,true);
  await meetings.updateRoom(user,{action:'record',roomId:fresh.id,peerId:one.peerId,recording:false});const two=await enter();assert.equal(two.room.recording,false);
  for(const p of [one,two])await meetings.call(user,{action:'leave',roomId:fresh.id,peerId:p.peerId});assert.equal((await enter()).room.recording,true);
+ // 회의 시작·끝 알림: 동시에 들어오거나 나갔다 와도 한 번씩, 본인은 빼고. 창을 닫아 끝난 회의도 10분 뒤에 알린다.
+ fresh.ended_at=ago(0);const mates=[1,2].map(n=>({id:randomUUID(),username:'동료'+n,enabled:true,password_changed:true}));T.members.push(...mates);
+ const told=[],calls=createMeetings(store,{},{tell:async(ids,m)=>told.push([m.title,m.body,m.url,ids.length,ids.includes(user.id)])}),join1=(r,who=user)=>{const peerId=randomUUID();return calls.call(who,{action:'join',roomId:r.id,peerId}).then(()=>({who,peerId}));},go=(r,p)=>calls.call(p.who,{action:'leave',roomId:r.id,peerId:p.peerId});
+ const pressed=room('종료 누름',{ended_at:null,summary_version:1}),shut=room('창 닫음',{ended_at:null,summary_version:1}),unused=room('안 쓴 방',{ended_at:null,summary_version:1});
+ const both=await Promise.all([join1(pressed),join1(pressed,mates[0])]);assert.equal(told.length,1,'동시 입장에도 한 번');
+ await go(pressed,both[0]);await join1(pressed);assert.equal(told.length,1,'다시 들어와도 그대로');
+ await Promise.all([1,2].map(()=>calls.updateRoom(user,{action:'end',roomId:pressed.id})));assert.deepEqual(told.at(-1),['회의가 끝났어요','종료 누름','/#meetings/'+pressed.id,2,false]);assert.equal(told.length,2);
+ await calls.updateRoom(user,{action:'end',roomId:unused.id});assert.equal(told.length,2,'아무도 안 들어온 방은 알리지 않는다');
+ const p1=await join1(shut);assert.deepEqual(told.at(-1),['회의가 시작됐어요','창 닫음','/#meetings/'+shut.id,2,false]);await go(shut,p1);
+ assert.equal(await calls.closeEmpty(Date.now()+5*60000),0,'잠깐 나간 것은 끝이 아니다');assert.equal(shut.ended_at,null);
+ assert.equal(await calls.closeEmpty(Date.now()+11*60000),1);assert(shut.ended_at);assert.deepEqual(told.at(-1).slice(0,4),['회의가 끝났어요','창 닫음','/#meetings/'+shut.id,3]);
+ { // 오래전에 비어 있던 옛 회의는 알림 없이 닫힌다.
+  shut.ended_at=null;const n=told.length;assert.equal(await calls.closeEmpty(Date.now()+3*3600000),1);assert(shut.ended_at);assert.equal(told.length,n);live.ended_at=null;
+ }
+ assert.equal(await calls.closeEmpty(Date.now()+20*60000),0);assert.equal(told.length,4);assert.equal(live.ended_at,null);
+ await createMeetings(store,{},{tell:async()=>{throw new Error('전송 실패');}}).call(user,{action:'join',roomId:room('알림 실패',{ended_at:null,summary_version:1}).id,peerId:randomUUID()});
  const engine=join(dir,'engine.py'),fake=join(dir,'claude'),said=join(dir,'said');
  writeFileSync(engine,`import sys,json\nfor l in sys.stdin:\n  assert open(json.loads(l)['path'],'rb').read()\n  print('noise');print('RESULT '+json.dumps({'segments':[{'start':1,'end':25,'text':'회의에서 한 말 '*20}]}),flush=True)\n`);
  writeFileSync(fake,`#!/bin/sh\ncat > "${said}"\necho "$@" >> "${said}"\necho '여기 있어요 {"overview":"개요","decisions":"","openQuestions":"없음","actions":["하나","둘"]}'\n`);chmodSync(fake,0o755);
@@ -62,5 +79,5 @@ try{
  assert.equal(live.summary_version,0,'진행 중인 회의는 정리하지 않는다');assert.equal(written.summary.overview,'사람');
  const input=readFileSync(said,'utf8');assert.match(input,/사람이 고친 글/);assert.match(input,/--tools\s+--strict-mcp-config/);
  assert.match(await run({MEETING_TOKEN:'x'.repeat(43)}),/만료/);
- console.log('PASS 자동 녹음 · 권한 · 변환 · 사람이 쓴 글 보존 · 진행 중 회의 제외 · 자동 초안 · 만료 토큰');
+ console.log('PASS 회의 시작·끝 알림 한 번씩 · 자동 녹음 · 권한 · 변환 · 사람이 쓴 글 보존 · 진행 중 회의 제외 · 자동 초안 · 만료 토큰');
 }finally{server.close();rmSync(dir,{recursive:true});}

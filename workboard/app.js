@@ -8,6 +8,9 @@ import {profileFor,profileEvents,avatarMarkup} from './profiles.js';
 import {showPlanning,hidePlanning} from './team-planning.js';
 import {drawNavigation} from './navigation.js';
 import './lab-discussion.js';
+import {todayTitle} from './today.js';
+import {copied} from './done-mark.js';
+import {startAskButton} from './ask-box.js';
 profileEvents.addEventListener('change',()=>{if(document.querySelector('#collab-presence'))renderPresence();});
 
 const KEY = "workboard-template-v1"; // 공동 작업 전 이 브라우저에만 저장하던 작업판. 서버로 옮길 때만 읽는다.
@@ -194,7 +197,7 @@ function initials(name) { return [...String(name).trim()].slice(0, 1).join("") |
 function renderPresence() {
   const peers = cloud ? [...new Map(Object.entries(collab.peers).map(pair=>[pair[1].userId,pair])).values()] : Object.entries(collab.peers);
   const list = peers.map(([peerId, raw]) => {const peer={...raw,name:profileFor(raw.userId,raw.name).displayName};return `<span class="collab-chip" style="--collab-color:${escapeHtml(peer.color)}" title="${escapeHtml(peer.name)}${peerId === clientId ? " (나)" : ""}"><b>${cloud?avatarMarkup(peer.userId,peer.name):escapeHtml(initials(peer.name))}</b><span>${escapeHtml(peer.name)}${peerId === clientId ? " · 나" : ""}</span></span>`;}).join("");
-  $("#collab-presence").innerHTML = `<span class="collab-status ${collab.online ? "online" : "offline"}"><i></i>${collab.online ? `${peers.length}명 접속 중` : "연결 끊김 · 다시 연결 중"}</span><span class="collab-chips">${list}</span><button class="ghost-button collab-rename" data-action="rename">이름 바꾸기</button>`;
+  $("#collab-presence").innerHTML = `<span class="collab-status ${collab.online ? "online" : "offline"}"><i></i>${collab.online ? `${peers.length}명 접속 중` : "연결 끊김 · 다시 연결 중"}</span><span class="collab-chips">${list}</span><small class="my-date">${cloud?todayTitle():''}</small><button class="ghost-button collab-rename" data-action="rename">이름 바꾸기</button>`;
   if(cloud) $(".collab-rename").outerHTML='<a class="ghost-button" href="/account.html">내 프로필 · AI 연결</a>';
   decoratePresence();
 }
@@ -309,7 +312,7 @@ function aiPrompt() {
 async function copyAiPrompt() {
   try {
     await navigator.clipboard.writeText(aiPrompt());
-    toast("현재 작업판이 포함된 AI 요청문을 복사했습니다.");
+    copied(document.querySelector("[data-action=copy-ai-prompt]"));
   } catch { toast("복사할 수 없습니다. 상단 내보내기로 JSON 파일을 저장해 AI에게 전달하세요."); }
 }
 function lab() {
@@ -544,7 +547,7 @@ $("#editor-form").addEventListener("submit", submitEditor);
 $("#editor").addEventListener("close", () => { editContext = null; if (collab.editing) setEditing(null); }); // Esc로 닫아도 편집 중 표시를 지운다.
 $("#import-file").addEventListener("change", (event) => { if (event.target.files[0]) importData(event.target.files[0]); });
 window.addEventListener("hashchange", () => { render(); $("#app").focus({ preventScroll: true }); if (currentRoute() !== "chat") scrollTo({ top: 0, behavior: "instant" }); });
-startMeetingNotices();
+startMeetingNotices();startAskButton();
 
 document.addEventListener("wheel", (event) => {
   if (!(event.ctrlKey || event.metaKey)) return;
