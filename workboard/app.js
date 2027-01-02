@@ -1,6 +1,8 @@
+import {wall,HOME} from './my-time.js';
 // Independent workboard UI. Screens are shared by wireframes, the flow map, and the prototype.
 // 공동 작업: 클라우드는 공유 DB, 로컬 서버는 data/board.json을 원본으로 사용한다.
 // 이 브라우저의 변경은 op 하나씩 서버로 보내고, 서버가 정한 순서의 op를 모든 사람이 똑같이 적용한다.
+import {startFeel} from './feel.js';
 import { applyOp, blank, normalizeBoard, validUrl } from "./board-ops.js";
 import { cloud, identity, apiFetch, connectEvents, refreshBoard, setEmbeddedBoardActive } from "./transport.js";
 import { showMeetings, hideMeetings, startMeetingNotices } from './meetings.js';
@@ -10,7 +12,7 @@ import {drawNavigation} from './navigation.js';
 import './lab-discussion.js';
 import {todayTitle} from './today.js';
 import {copied} from './done-mark.js';
-import {startAskButton} from './ask-box.js';
+import {startChatWindow} from './chat-window.js';
 profileEvents.addEventListener('change',()=>{if(document.querySelector('#collab-presence'))renderPresence();});
 
 const KEY = "workboard-template-v1"; // 공동 작업 전 이 브라우저에만 저장하던 작업판. 서버로 옮길 때만 읽는다.
@@ -261,7 +263,7 @@ function toast(message) {
   toastTimer = setTimeout(() => element.classList.remove("show"), 2800);
 }
 function currentRoute() {
-  const route = location.hash.replace(/^#/, "").split("/")[0];
+  const route = location.hash.replace(/^#/, "").split("/")[0].replace(/^make$/, "home");
   return routeNames[route] ? route : cloud ? "today" : "home";
 }
 function nav() {
@@ -375,6 +377,7 @@ function render() {
   nav();
   const route = currentRoute();
   setEmbeddedBoardActive($('#spatial-frame'),ready&&['spatial','idea','ux','mcp','backend'].includes(route));
+  if(location.hash==='#home'){location.replace('#make');return;}
   if(ready&&location.hash==='#todos/mine'){location.replace('#today');return;}
   if(ready&&route==='today'){$('#app').hidden=true;hideMeetings();showPlanning('today');return;}
   if(ready&&route==='todos'){$('#app').hidden=true;hideMeetings();showPlanning(location.hash.split('/')[1]);return;}
@@ -540,14 +543,20 @@ document.addEventListener("click", (event) => {
   if (action === "zoom-in") setScale(flowScale * 1.2);
   if (action === "zoom-out") setScale(flowScale / 1.2);
   if (action === "zoom-fit") fitScale();
-  if (action === "ai-guide") { location.hash = "#home"; setTimeout(() => $("#ai-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }
+  if (action === "ai-guide") { location.hash = "#make"; setTimeout(() => $("#ai-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }
 });
 document.addEventListener("click", (event) => { const menu = $(".more-menu"); if (menu?.open && !event.target.closest(".more-menu summary")) menu.open = false; });
 $("#editor-form").addEventListener("submit", submitEditor);
 $("#editor").addEventListener("close", () => { editContext = null; if (collab.editing) setEditing(null); }); // Esc로 닫아도 편집 중 표시를 지운다.
 $("#import-file").addEventListener("change", (event) => { if (event.target.files[0]) importData(event.target.files[0]); });
 window.addEventListener("hashchange", () => { render(); $("#app").focus({ preventScroll: true }); if (currentRoute() !== "chat") scrollTo({ top: 0, behavior: "instant" }); });
-startMeetingNotices();startAskButton();
+startMeetingNotices();startChatWindow();startFeel();
+// The team lives in two places, so both clocks stay in sight on every screen.
+if(cloud){
+  const clock=Object.assign(document.createElement('span'),{id:'world-clock'});$('.top-actions').prepend(clock);
+  const tick=()=>{const html=[['핀란드','Europe/Helsinki'],['한국',HOME]].map(([place,zone])=>{const {time}=wall(Date.now(),zone),h=Number(time.slice(0,2));return `<span>${place} <b>${h<12?'오전':'오후'} ${h%12||12}${time.slice(2)}</b></span>`;}).join('');if(clock.innerHTML!==html)clock.innerHTML=html;};
+  tick();setInterval(tick,5000);document.addEventListener('visibilitychange',tick);
+}
 
 document.addEventListener("wheel", (event) => {
   if (!(event.ctrlKey || event.metaKey)) return;

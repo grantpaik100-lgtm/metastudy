@@ -44,22 +44,22 @@ try{
  assert.equal((await get('/api/meetings/delete',{method:'POST',body:JSON.stringify({roomId:done.id,title:done.title})})).status,403);
  const work=await(await get('/api/meetings/pending')).json();
  assert.deepEqual(work.clips.map(x=>x.id).sort(),[a.id,b.id,c.id].sort());assert.equal(work.recording,true);assert.deepEqual(work.toSummarize.map(x=>x.id),[left.id]);left.summary_version=1;
- // 자동 녹음: 처음 입장하면 켜지고, 누가 끈 뒤 다른 사람이 들어와도 다시 켜지지 않는다. 모두 나간 뒤 새로 시작하면 켜진다.
+ // 녹음: 들어가기만 해서는 켜지지 않는다. 누가 켜면 늦게 온 사람도 녹음 중이고, 모두 나간 뒤 다시 모이면 꺼져 있다.
  const meetings=createMeetings(store,{}),fresh=room('새 회의',{ended_at:null,summary_version:1}),enter=async()=>{const peerId=randomUUID();return {peerId,...await meetings.call(user,{action:'join',roomId:fresh.id,peerId})};};
- const one=await enter();assert.equal(one.room.recording,true);
- await meetings.updateRoom(user,{action:'record',roomId:fresh.id,peerId:one.peerId,recording:false});const two=await enter();assert.equal(two.room.recording,false);
- for(const p of [one,two])await meetings.call(user,{action:'leave',roomId:fresh.id,peerId:p.peerId});assert.equal((await enter()).room.recording,true);
+ const one=await enter();assert.equal(one.room.recording,false);
+ await meetings.updateRoom(user,{action:'record',roomId:fresh.id,peerId:one.peerId,recording:true});const two=await enter();assert.equal(two.room.recording,true);
+ for(const p of [one,two])await meetings.call(user,{action:'leave',roomId:fresh.id,peerId:p.peerId});assert.equal((await enter()).room.recording,false);
  // 회의 시작·끝 알림: 동시에 들어오거나 나갔다 와도 한 번씩, 본인은 빼고. 창을 닫아 끝난 회의도 10분 뒤에 알린다.
  fresh.ended_at=ago(0);const mates=[1,2].map(n=>({id:randomUUID(),username:'동료'+n,enabled:true,password_changed:true}));T.members.push(...mates);
  const told=[],calls=createMeetings(store,{},{tell:async(ids,m)=>told.push([m.title,m.body,m.url,ids.length,ids.includes(user.id)])}),join1=(r,who=user)=>{const peerId=randomUUID();return calls.call(who,{action:'join',roomId:r.id,peerId}).then(()=>({who,peerId}));},go=(r,p)=>calls.call(p.who,{action:'leave',roomId:r.id,peerId:p.peerId});
  const pressed=room('종료 누름',{ended_at:null,summary_version:1}),shut=room('창 닫음',{ended_at:null,summary_version:1}),unused=room('안 쓴 방',{ended_at:null,summary_version:1});
  const both=await Promise.all([join1(pressed),join1(pressed,mates[0])]);assert.equal(told.length,1,'동시 입장에도 한 번');
  await go(pressed,both[0]);await join1(pressed);assert.equal(told.length,1,'다시 들어와도 그대로');
- await Promise.all([1,2].map(()=>calls.updateRoom(user,{action:'end',roomId:pressed.id})));assert.deepEqual(told.at(-1),['회의가 끝났어요','종료 누름','/#meetings/'+pressed.id,2,false]);assert.equal(told.length,2);
+ await Promise.all([1,2].map(()=>calls.updateRoom(user,{action:'end',roomId:pressed.id})));assert.deepEqual(told.at(-1),['음성회의가 끝났어요','종료 누름','/#meetings/'+pressed.id,2,false]);assert.equal(told.length,2);
  await calls.updateRoom(user,{action:'end',roomId:unused.id});assert.equal(told.length,2,'아무도 안 들어온 방은 알리지 않는다');
- const p1=await join1(shut);assert.deepEqual(told.at(-1),['회의가 시작됐어요','창 닫음','/#meetings/'+shut.id,2,false]);await go(shut,p1);
+ const p1=await join1(shut);assert.deepEqual(told.at(-1),['음성회의가 시작됐어요','창 닫음','/#meetings/'+shut.id,2,false]);await go(shut,p1);
  assert.equal(await calls.closeEmpty(Date.now()+5*60000),0,'잠깐 나간 것은 끝이 아니다');assert.equal(shut.ended_at,null);
- assert.equal(await calls.closeEmpty(Date.now()+11*60000),1);assert(shut.ended_at);assert.deepEqual(told.at(-1).slice(0,4),['회의가 끝났어요','창 닫음','/#meetings/'+shut.id,3]);
+ assert.equal(await calls.closeEmpty(Date.now()+11*60000),1);assert(shut.ended_at);assert.deepEqual(told.at(-1).slice(0,4),['음성회의가 끝났어요','창 닫음','/#meetings/'+shut.id,3]);
  { // 오래전에 비어 있던 옛 회의는 알림 없이 닫힌다.
   shut.ended_at=null;const n=told.length;assert.equal(await calls.closeEmpty(Date.now()+3*3600000),1);assert(shut.ended_at);assert.equal(told.length,n);live.ended_at=null;
  }
@@ -79,5 +79,5 @@ try{
  assert.equal(live.summary_version,0,'진행 중인 회의는 정리하지 않는다');assert.equal(written.summary.overview,'사람');
  const input=readFileSync(said,'utf8');assert.match(input,/사람이 고친 글/);assert.match(input,/--tools\s+--strict-mcp-config/);
  assert.match(await run({MEETING_TOKEN:'x'.repeat(43)}),/만료/);
- console.log('PASS 회의 시작·끝 알림 한 번씩 · 자동 녹음 · 권한 · 변환 · 사람이 쓴 글 보존 · 진행 중 회의 제외 · 자동 초안 · 만료 토큰');
+ console.log('PASS 회의 시작·끝 알림 한 번씩 · 녹음은 눌렀을 때만 · 권한 · 변환 · 사람이 쓴 글 보존 · 진행 중 회의 제외 · 자동 초안 · 만료 토큰');
 }finally{server.close();rmSync(dir,{recursive:true});}

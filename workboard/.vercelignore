@@ -9,6 +9,7 @@ test-output/
 test-*
 server.mjs
 preview-local.mjs
+deploy-local.mjs
 create-seed.mjs
 cloud/schema.sql
 cloud/provision.mjs

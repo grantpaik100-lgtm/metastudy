@@ -4,9 +4,10 @@ import {teamApi} from './team-api.js';
 import {escapeProfile as esc} from './profiles.js';
 import {koreaToday} from './planning-dates.js';
 import {nameTag} from './people.js';
+import {saw} from './seen.js';
 import {both,fromKorea,moment} from './my-time.js';
 const kinds={agenda:'회의 안건',wish:'피드백',news:'이슈'},hints={agenda:'올리면 나머지 두 사람에게 알림이 가고, 각자 미리 생각을 적을 수 있어요.',wish:'이 워크스페이스에서 불편한 점이나 바라는 점을 적어주세요. 올리면 나머지 두 사람에게 알림이 가요.',news:'팀에 알리고 싶은 AI·기술 소식을 올려요. 회의를 시작할 때 한 사람이 하나씩 소개해요.'};
-const states={agenda:{open:'남음',done:'다룸'},news:{open:'남음',done:'소개함'},wish:{open:'올림',seen:'받음',fixed:'고쳤음'}};
+const states={agenda:{open:'남음',done:'다룸'},news:{open:'남음',done:'소개함'},wish:{open:'답 기다림',seen:'받음',doing:'할게요',later:'나중에',no:'안 해요',fixed:'고쳤음'}};
 // Each kind has one place of its own. The next meeting also shows its issues, from the same list.
 const groups={posts:['agenda'],feedback:['wish'],issues:['news']},placeOf={agenda:'posts',wish:'feedback',news:'issues'};
 let mode='posts',data={posts:[],members:[],canManage:false},box,context,draft={kind:'agenda',id:crypto.randomUUID()},busy=false,seen='',jumped='',timer=null,loading=null;
@@ -25,11 +26,12 @@ function brief(items){
  return `<section class="today-card next-meeting"><h2>다음 회의 <span>${esc(when(u.next))}</span></h2><p>${esc(u.next.title)}</p><h3>남은 안건 ${u.agenda.length}개</h3>${u.agenda.length?`<ul>${u.agenda.slice(0,5).map(line).join('')}</ul>`:'<p>아직 올라온 안건이 없어요.</p>'}${u.thinking?`<p class="brief-think">내 미리 생각이 비어 있는 안건이 ${u.thinking}개 있어요.</p>`:''}<h3>이슈 ${u.news.length}개</h3>${u.news.length?`<ul>${u.news.map(line).join('')}</ul>`:''}${u.missing.length?`<p>아직 안 올린 사람: ${u.missing.map(m=>esc(m.name)).join(', ')}</p>`:'<p>세 사람 모두 올렸어요.</p>'}<a href="#todos/issues">이슈 모두 보기 →</a></section>`;
 }
 export const loadPosts=async()=>{await load();return data.posts;};
+export const myAck=()=>data.ack||{},owner=()=>data.owner||null;
 // Who still has to bring an issue to the next meeting.
 function turn(items){const u=upcoming(items);return u?`<p class="issue-turn">다음 회의 <b>${esc(when(u.next))}</b> · ${u.missing.length?`아직 이슈를 안 올린 사람: ${u.missing.map(m=>nameTag(m.id,m.name)).join(' ')}`:'세 사람 모두 올렸어요.'}</p>`:'';}
 function card(p){
  const mine=p.author_id===identity.id,label=states[p.kind][p.state],meeting=context.items.find(i=>i.id===p.meeting_id),button=(state,text,main)=>`<button type="button" data-mark="${state}" data-post="${p.id}" class="${main?'primary-button':''}">${text}</button>`,actions=[];
- if(p.kind==='wish'){if(data.canManage)for(const [s,t] of [['open','올림'],['seen','받음'],['fixed','고쳤음']])if(s!==p.state)actions.push(button(s,t+(s==='open'?'으로 되돌리기':'으로 바꾸기')));}
+ if(p.kind==='wish'){if(data.canManage){if(p.state==='open'&&!mine)actions.push('<a class="primary-button" href="#today">할 일에서 답하기</a>');else if(p.state!=='fixed')actions.push(button('fixed','고쳤어요',true));if(p.state!=='open')actions.push(button('open','되돌리기'));}}
  else actions.push(p.state==='open'?button('done',p.kind==='agenda'?'다뤘어요':'소개했어요'):button('open','다시 남김'));
  if(!mine&&p.kind!=='wish'&&!p.read.includes(identity.id))actions.unshift(`<button type="button" class="primary-button" data-read="${p.id}">읽었어요</button>`);
  if(mine)actions.push(button('removed','지우기'));
@@ -41,8 +43,8 @@ function list(){
  const next=JSON.stringify([data,context.items.filter(i=>i.kind==='event').map(i=>[i.id,i.version])]);if(next===seen)return;
  // Someone typing keeps their place; the list catches up when they leave the field.
  const active=document.activeElement;if(active?.closest?.('[data-think]')&&box.contains(active))return;seen=next;
- const open=p=>p.kind==='wish'?p.state!=='fixed':p.kind==='news'||p.state==='open',group=k=>{const l=data.posts.filter(p=>p.kind===k&&open(p));return `<section><h2>${kinds[k]} <span>${l.length}</span></h2>${l.map(card).join('')||'<p class="now-blank">아직 없어요.</p>'}</section>`;},past=data.posts.filter(p=>groups[mode].includes(p.kind)&&!open(p)),was=$('.post-past')?.open;
- $('.post-brief').innerHTML=mode==='posts'?brief(context.items):mode==='issues'?turn(context.items):'';$('.post-list').innerHTML=groups[mode].map(group).join('')+(past.length?`<details class="plan-past post-past" ${was?'open':''}><summary>끝난 것 ${past.length}개</summary>${past.map(card).join('')}</details>`:'');jump();
+ const open=p=>p.kind==='wish'?!['fixed','no'].includes(p.state):p.kind==='news'||p.state==='open',group=k=>{const l=data.posts.filter(p=>p.kind===k&&open(p));return `<section><h2>${kinds[k]} <span>${l.length}</span></h2>${l.map(card).join('')||'<p class="now-blank">아직 없어요.</p>'}</section>`;},past=data.posts.filter(p=>groups[mode].includes(p.kind)&&!open(p)),was=$('.post-past')?.open;
+ $('.post-brief').innerHTML=mode==='posts'?brief(context.items):mode==='issues'?turn(context.items):'';$('.post-list').innerHTML=groups[mode].map(group).join('')+(past.length?`<details class="plan-past post-past" ${was?'open':''}><summary>끝난 것 ${past.length}개</summary>${past.map(card).join('')}</details>`:'');saw(data.posts.filter(p=>groups[mode].includes(p.kind)&&open(p)&&p.author_id!==identity.id).map(p=>p.id));jump();
 }
 let offered='';
 function form(){

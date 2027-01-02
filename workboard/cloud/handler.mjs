@@ -1,12 +1,13 @@
 import { createStore, HttpError } from './store.mjs';
 import { createAuth, hash, SCOPES } from './auth.mjs';
 import { handleMcp } from './mcp.mjs';
-import { createMeetings, cronAuthorized } from './meetings.mjs';
+import { createMeetings, cronAuthorized, CHANNELS } from './meetings.mjs';
 import { createProfiles } from './profiles.mjs';
 import { createPlanning } from './planning.mjs';
 import { createSchedule } from './schedule.mjs';
 import { createPosts } from './posts.mjs';
 import { createPrefs } from './prefs.mjs';
+import { createSeen } from './seen.mjs';
 
 const MAX_BODY=2*1024*1024;
 export async function bodyOf(req) {
@@ -32,9 +33,9 @@ export function createHandler({store,origin,env=process.env}={}) {
   const auth=createAuth(store,origin),resource=auth.resource;
   const profiles=createProfiles(store,env);
   const schedule=createSchedule(store,{env,origin});
-  const meetings=createMeetings(store,env,{tell:schedule.tell});
+  const meetings=createMeetings(store,env,{tell:schedule.tell,forget:schedule.forget});
   const planning=createPlanning(store,{tell:schedule.tell,env});
-  const posts=createPosts(store,{tell:schedule.tell,env}),prefs=createPrefs(store);
+  const posts=createPosts(store,{tell:schedule.tell,forget:schedule.forget,env}),prefs=createPrefs(store),seen=createSeen(store);
   const metadata={resource,authorization_servers:[origin],scopes_supported:SCOPES,resource_name:'StudyMeta 공동 작업판',bearer_methods_supported:['header']};
   const oauth={issuer:origin,authorization_endpoint:`${origin}/oauth/authorize`,token_endpoint:`${origin}/oauth/token`,
     registration_endpoint:`${origin}/oauth/register`,revocation_endpoint:`${origin}/oauth/revoke`,
@@ -126,10 +127,13 @@ export function createHandler({store,origin,env=process.env}={}) {
       }
       if(path==='/api/posts/list'&&method==='GET')return json(res,200,await posts.list(user));
       if(path==='/api/prefs'&&method==='GET')return json(res,200,await prefs.read(user));
-      const personal={'/api/posts/add':posts.add,'/api/posts/think':posts.think,'/api/posts/reply':posts.reply,'/api/posts/mark':posts.mark,'/api/prefs':prefs.save}[path];
+      // 표를 끌어서 적는 동안 여러 번 저장되므로 따로 넉넉히 센다.
+      if(path==='/api/posts/free'&&method==='POST'){await auth.rate(`team:${user.id}:${path}`,120,60);return json(res,200,await posts.free(user,await bodyOf(req)));}
+      const personal={'/api/posts/add':posts.add,'/api/posts/think':posts.think,'/api/posts/reply':posts.reply,'/api/posts/mark':(who,b)=>posts.mark(who,b,planning.save),'/api/posts/decide':(who,b)=>posts.decide(who,b,planning.save),'/api/posts/settle':(who,b)=>posts.settle(who,b,planning.save),'/api/prefs':prefs.save}[path];
       if(method==='POST'&&personal){await auth.rate(`team:${user.id}:${path}`,30,60);return json(res,200,await personal(user,await bodyOf(req)));}
       if(path==='/api/schedule/availability'&&method==='GET')return json(res,200,await schedule.availability());
       if(path==='/api/notify/list'&&method==='GET')return json(res,200,await schedule.announcements());
+      if(path==='/api/notify/log'&&method==='GET')return json(res,200,await schedule.log(user));
       if(path==='/api/push/config'&&method==='GET')return json(res,200,schedule.pushConfig());
       const scheduleWrites={'/api/schedule/availability':'saveAvailability','/api/push/subscribe':'subscribe','/api/push/unsubscribe':'unsubscribe','/api/push/test':'test','/api/notify/send':'announce','/api/notify/cancel':'cancelAnnouncement'};
       if(method==='POST'&&scheduleWrites[path]){
@@ -151,10 +155,18 @@ export function createHandler({store,origin,env=process.env}={}) {
           if(action==='list')return json(res,200,await meetings.list());
           if(action==='detail')return json(res,200,await meetings.detail(url.searchParams.get('id')));
           if(action==='chat')return json(res,200,await meetings.chat(Object.fromEntries(url.searchParams)));
+          // 채팅창이 쓰는 것을 한 번에 준다. after가 있으면 새 글만 가볍게 본다.
+          if(action==='window'){
+            const at=new Date().toISOString(),query=Object.fromEntries(url.searchParams),quiet=job=>job.catch(()=>null);
+            if(query.after){const [news,voice,marks]=await Promise.all([meetings.since(query),quiet(meetings.live()),quiet(seen.all())]);return json(res,200,{...news,voice,reads:marks?.reads(query.channel||'일반')||null});}
+            const [chat,list,votes,voice,marks]=await Promise.all([meetings.chat(query),quiet(posts.list(user)),quiet(planning.discussion(user,'team')),quiet(meetings.live()),quiet(seen.all())]);
+            return json(res,200,{...chat,at,posts:list?.posts||null,polls:votes?.polls||null,ack:list?.ack||null,reads:marks?.reads(query.channel||'일반')||null,zones:marks?.zones||null,voice});
+          }
           if(action==='download')return json(res,200,await meetings.download(url.searchParams.get('id')));
           if(action==='notices')return json(res,200,await meetings.notices(user));
         }
-        const writes={send:'send','checkin-edit':'editCheckin',create:'createRoom',update:'updateRoom',delete:'deleteRoom',summary:'summary',call:'call',upload:'upload','file-prepare':'prepareFile','file-complete':'completeFile',transcript:'transcript',read:'readNotice'};
+        const writes={send:'send',erase:'erase',watch:'watch',voice:'voice','checkin-edit':'editCheckin',create:'createRoom',update:'updateRoom',delete:'deleteRoom',summary:'summary',call:'call',upload:'upload','file-prepare':'prepareFile','file-complete':'completeFile',transcript:'transcript',read:'readNotice'};
+        if(method==='POST'&&action==='seen'){await auth.rate(`meetings:${user.id}:seen`,120,60);return json(res,200,await seen.save(user,await bodyOf(req),CHANNELS));}
         if(method==='POST'&&writes[action]) {
           if(action!=='call')await auth.rate(`meetings:${user.id}:${action}`,action==='upload'?180:120,60);
           return json(res,200,await meetings[writes[action]](user,await bodyOf(req)));
@@ -211,7 +223,7 @@ export function createHandler({store,origin,env=process.env}={}) {
           await store.rest('workboard_presence',{on_conflict:'client_id'},{method:'POST',prefer:'resolution=merge-duplicates,return=minimal',body:{board_id:store.boardId,client_id:clientId,user_id:user.id,name:user.username,color:/^#[0-9a-f]{6}$/i.test(input.color)?input.color:'#2563eb',editing:typeof input.editing==='string'?input.editing.slice(0,120):null,mode:input.mode==='move'?'move':input.mode==='edit'?'edit':null,seen_at:new Date().toISOString()}});
         } else if(method!=='GET') throw new HttpError(405,'지원하지 않는 요청입니다.');
         const peers=await store.rows('presence',{board_id:`eq.${store.boardId}`,seen_at:`gt.${new Date(Date.now()-45000).toISOString()}`});
-        return json(res,200,{peers:Object.fromEntries(peers.filter(p=>!/^(focus|prefs|order)\|/.test(p.client_id)).map(p=>[p.client_id.split(':').slice(1).join(':'),{name:p.name,color:p.color,editing:p.editing,mode:p.mode,userId:p.user_id}]))});
+        return json(res,200,{peers:Object.fromEntries(peers.filter(p=>!/^(focus|prefs|order|watch|seen)\|/.test(p.client_id)).map(p=>[p.client_id.split(':').slice(1).join(':'),{name:p.name,color:p.color,editing:p.editing,mode:p.mode,userId:p.user_id}]))});
       }
       throw new HttpError(404,'요청한 기능을 찾을 수 없어요.');
     } catch(error) {

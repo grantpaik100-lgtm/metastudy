@@ -3,11 +3,13 @@ import {copied,received} from './done-mark.js';
 import {identity} from './transport.js';
 import {picked,pick,onPick,loadPick} from './focus.js';
 import {nowView} from './now-card.js';
+import {phone} from './feel.js';
 import {sortWork} from './work-order.js';
 import {askAbout,missing} from './bundle.js';
 import {packOf,savePack,onPack,threadOf as noteThread} from './task-pack.js';
-import {askBox,askEvents} from './ask-box.js';
-import {loadAsks,askList,sentView,answer as reply,setSeen} from './my-asks.js';
+import {askEvents} from './ask-box.js';
+import {saw} from './seen.js';
+import {loadAsks,askList,newsView,waitView,confirmNews,setBoard,answer as reply,setSeen} from './my-asks.js';
 import {numberPlan,children,progress,stepState} from './plan-number.js';
 import {isSample,isSampleStep} from './plan-number.js';
 // A real owner or date replaces the sample one.
@@ -21,11 +23,12 @@ import {phoneCard,refreshPhone} from './phone-setup.js';
 import {resultsView,showPictures,downloadFile} from './result-files.js';
 import {goalsPage,moveLine,nextStatus,words,MAP_PHASE} from './project-map.js';
 const box=document.createElement('div');box.className='today-space';
-box.innerHTML='<div class="today-undo" hidden></div><section class="goals-page" hidden></section><div class="ask-place"></div><div class="today-tasks"></div><section class="today-card my-settings" hidden></section><section class="today-card today-setup"><div class="today-phone"></div><div class="today-ai"></div></section>';
+box.innerHTML='<div class="today-undo" hidden></div><section class="goals-page" hidden></section><div class="today-tasks"></div><section class="today-card my-settings" hidden></section><section class="today-card today-setup"><div class="today-phone"></div><div class="today-ai"></div></section>';
 const $=s=>box.querySelector(s),put=(s,html)=>{const e=$(s);if(e.dataset.html!==html){e.dataset.html=html;e.innerHTML=html;}};
 const day=d=>new Date(d+'T00:00:00Z').toLocaleDateString('ko-KR',{timeZone:'UTC',month:'long',day:'numeric',weekday:'short'});
 export const todayTitle=()=>new Date(koreaToday()+'T00:00:00Z').toLocaleDateString('ko-KR',{timeZone:'UTC',month:'long',day:'numeric',weekday:'long'});
-$('.ask-place').append(askBox());askEvents.addEventListener('sent',()=>asks().catch(()=>{}));
+askEvents.addEventListener('sent',()=>asks().catch(()=>{}));
+askEvents.addEventListener('answers',()=>{if(context)draw();});
 let timer=null;settingsCard($('.my-settings'));aiCard($('.today-ai'));phoneCard($('.today-phone'));
 const live=()=>{asks().catch(()=>{});refreshAi($('.today-ai')).then(showSetup).catch(()=>{});};
 function showSetup(){$('.today-setup').hidden=context?.mode!=='setup';}
@@ -33,7 +36,7 @@ function showSetup(){$('.today-setup').hidden=context?.mode!=='setup';}
 let opened,again=null;
 const asks=()=>loadAsks().then(draw);
 const list=()=>askList(context,again);
-const openRow=()=>{const work=sortWork(context,identity?.id),first=work[0]?'task:'+work[0].id:null;if(opened===null)return null;return opened&&(work.some(i=>'task:'+i.id===opened)||list().some(a=>a.id===opened))?opened:first;};
+const openRow=()=>{const work=sortWork(context,identity?.id),first=work[0]&&!phone()?'task:'+work[0].id:null;if(opened===null)return null;return opened&&(work.some(i=>'task:'+i.id===opened)||list().some(a=>a.id===opened))?opened:first;};
 const threadOf=item=>noteThread(item,context.notes);
 // Half-written answers are kept here, so a refresh or folding a row never loses them.
 const drafts=new Map();
@@ -43,11 +46,11 @@ const typing=()=>document.activeElement?.closest?.('.today-tasks')&&document.act
 let context=null,busy=false,undo=null;
 const byId=id=>context.items.find(i=>i.id===id);
 function draw(){
- if(!context)return;const {items,order,mode}=context,goals=mode==='goals',setup=mode==='setup',open=[...box.querySelectorAll('details[data-list][open]')].map(d=>d.dataset.list);context.numbers=numberPlan(items,order);
- box.dataset.mode=mode;$('.goals-page').hidden=!goals;$('.ask-place').hidden=$('.today-tasks').hidden=mode!=='today';$('.my-settings').hidden=!setup;showSetup();
- if(goals){if(!document.activeElement?.matches('.goals-page input,.goals-page select'))put('.goals-page',goalsPage(context,picked(),resultsView(threadOf(byId(picked())))));}else if(!setup){if(typing())return;const was=$('.today-tasks').dataset.html;put('.today-tasks',nowView(context,{opened:openRow(),asks:list(),sent:sentView(context.owner),pack:i=>packOf(i,context)}));if($('.today-tasks').dataset.html!==was)restore();}
+ if(!context)return;const {items,order,mode}=context,goals=mode==='goals',setup=mode==='setup',open=[...box.querySelectorAll('details[data-list][open]')].map(d=>d.dataset.list),known=[...box.querySelectorAll('details[data-list]')].map(d=>d.dataset.list);context.numbers=numberPlan(items,order);
+ box.dataset.mode=mode;$('.goals-page').hidden=!goals;$('.today-tasks').hidden=mode!=='today';$('.my-settings').hidden=!setup;showSetup();
+ if(goals){if(!document.activeElement?.matches('.goals-page input,.goals-page select'))put('.goals-page',goalsPage(context,picked(),resultsView(threadOf(byId(picked())))));}else if(!setup){if(typing())return;const was=$('.today-tasks').dataset.html;put('.today-tasks',nowView(context,{opened:openRow(),asks:list(),news:newsView(context.owner),wait:waitView(context.owner),pack:i=>packOf(i,context)}));if($('.today-tasks').dataset.html!==was)restore();}
  showPictures(box);
- box.querySelectorAll('details[data-list]').forEach(d=>{d.open=open.includes(d.dataset.list);});
+ box.querySelectorAll('details[data-list]').forEach(d=>{d.open=known.includes(d.dataset.list)?open.includes(d.dataset.list):d.open;});
 }
 onPick(draw);onPack(draw);
 async function change(id,edit,said,extra){
@@ -66,9 +69,10 @@ box.addEventListener('click',e=>{
  else if('more' in d)b.setAttribute('aria-expanded',b.getAttribute('aria-expanded')!=='true');
  else if(d.mapNext)run(()=>{const i=byId(d.mapNext),to=nextStatus[stepState(progress(context.items,context.order,i))]||'todo';return change(i.id,{status:to},`"${i.title}" 상태를 '${words[to]}'으로 바꿨어요.`);});
  else if(d.line)run(()=>{const phase=byId(MAP_PHASE),notes=moveLine(phase.notes,Number(d.line),d.text,d.to);if(notes===null)throw new Error('그사이 내용이 바뀌었어요. 다시 눌러주세요.');return change(phase.id,{notes},d.to==='정함'?`"${d.text}"을(를) 정한 것으로 옮겼어요.`:`"${d.text}"을(를) 안 정한 것으로 옮겼어요.`,d.to==='정함'?{n:Number(d.line),text:d.text}:null);});
- else if(d.open){opened=openRow()===d.open?null:d.open;document.activeElement?.blur();if(d.open.startsWith('task:')&&opened)pick(d.open.slice(5)).catch(()=>{});draw();if(opened&&!opened.startsWith('task:'))box.querySelector('[data-answer] :is(textarea,input)')?.focus({preventScroll:true});}
+ else if(d.open){opened=openRow()===d.open?null:d.open;document.activeElement?.blur();if(d.open.startsWith('task:')&&opened)pick(d.open.slice(5)).catch(()=>{});draw();const asked=opened&&list().find(a=>a.id===opened);if(asked&&/^(poll|topic):/.test(asked.id))saw([asked.data.id]);if(opened&&!opened.startsWith('task:'))box.querySelector('[data-answer] :is(textarea,input)')?.focus({preventScroll:true});}
  else if(d.pin)run(async()=>{await teamApi('planning/pin',{itemId:d.pin,on:d.on==='true'});await context.reload();context.status(d.on==='true'?'먼저 할 일로 올렸어요.':'원래 순서로 돌렸어요.');});
  else if(d.askDone)run(()=>change(d.askDone,{status:'done'},`"${byId(d.askDone).title}"을(를) 확인하고 끝냈어요.`));
+ else if(d.confirm||'confirmAll' in d)run(async()=>{b.disabled=true;const n=await confirmNews(d.confirm);if(!d.confirm)context.status(`${n}개를 확인했어요.`);});
  else if(d.sentMark){if(d.sentMark==='removed'&&!confirm('이 부탁을 지울까요? 받은 사람에게서도 사라져요.'))return;run(async()=>{await teamApi('posts/mark',{postId:d.post,state:d.sentMark});await asks();context.status(d.sentMark==='done'?'부탁을 끝냈어요.':'지웠어요.');});}
  else if('again' in d){const a=after.again;hideUndo();again=a;opened=a.id;draw();box.querySelector('[data-answer] :is(textarea,input)')?.focus();}
  else if('back' in d)run(async()=>{const {back}=after;hideUndo();await back();await asks();context.status('되돌렸어요.');});
@@ -96,7 +100,8 @@ box.addEventListener('submit',e=>{
  run(async()=>{const {line}=undo,phase=byId(MAP_PHASE),notes=moveLine(phase.notes,line.n,line.text,'정함',answer);if(notes===null)throw new Error('그사이 내용이 바뀌었어요. 고치기에서 적어주세요.');const first=undo.keys;await change(phase.id,{notes},`"${line.text}"을(를) "${answer}"(으)로 정했어요.`);undo.keys=first;});
 });
 export function showToday(element,given){
- const {items,visible}=given;context=given;
+ const {items,visible}=given;context=given;setBoard(given);
+ if(given.mode==='today'&&visible()&&!document.hidden)saw(items.filter(i=>!i.archived&&i.owner_id===identity?.id&&i.created_by!==identity?.id&&['todo','doing'].includes(i.status)).map(i=>i.id).slice(0,50));
  if(box.parentElement!==element)element.replaceChildren(box);
  draw();
  if(!timer){loadPick();live();refreshPhone().catch(()=>{});teamApi('prefs').then(p=>{setSeen(p.seen);asks();}).catch(()=>{});timer=setInterval(()=>{if(visible()&&!document.hidden)live();},30000);}else asks().catch(()=>{});

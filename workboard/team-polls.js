@@ -2,6 +2,7 @@
 import {teamApi} from './team-api.js';
 import {escapeProfile as esc} from './profiles.js';
 import {moment,away,fromKorea} from './my-time.js';
+import {saw} from './seen.js';
 // Options that name a logo candidate show the picture itself.
 const LOGOS={};
 export const logo=o=>{const file=LOGOS[o.slice(0,4)];return file?`<span class="vote-logo"><img src="./${file}" alt="${esc(o)}" width="64" height="64"><img src="./${file}" alt="" width="24" height="24"></span>`:'';};
@@ -28,7 +29,7 @@ async function write(run,done){
 async function load(){
  const data=await read();if(busy)return;const next=JSON.stringify(data.polls);if(next===seen)return;seen=next;
  $('.poll-list').innerHTML=data.polls.map(pollCard).join('')||'<p class="planning-empty">아직 투표가 없어요. 함께 정할 질문을 올려보세요.</p>';
- jump();
+ saw(data.polls.filter(p=>!p.closed&&!p.canClose).map(p=>p.id));jump();
 }
 // An address ending in a poll's id, as in a notification, opens on that poll.
 let jumped='';

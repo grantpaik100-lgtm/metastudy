@@ -2,7 +2,8 @@ import {HttpError} from './store.mjs';
 import {taskState} from '../task-state.js';
 import {koreaToday} from '../planning-dates.js';
 import {isStep,numberPlan} from '../plan-number.js';
-import {managerId,receivers,pollNotes,POSTS} from './posts.mjs';
+import {managerId,receivers,pollNotes,POSTS,hear} from './posts.mjs';
+import {createSeen} from './seen.mjs';
 const uuid=v=>{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v||''))throw new HttpError(400,'항목 ID를 확인해주세요.');return v;};
 const text=(v,n,required=false)=>{if(typeof v!=='string'||v.length>n||(required&&!v.trim()))throw new HttpError(400,'입력한 내용의 길이를 확인해주세요.');return v.trim();};
 const version=v=>{if(!Number.isInteger(v)||v<0||v>2147483646)throw new HttpError(400,'조회한 버전이 필요해요.');return v;};
@@ -14,6 +15,7 @@ const NOTES={idea:'제안을 남겼어요',blocked:'막혔어요',answer:'답을
 const ONLY_MANAGER='목표와 단계는 정리하는 사람만 고칠 수 있어요. 바꾸고 싶은 점은 의견으로 남겨주세요.';
 export function createPlanning(store,{tell=async()=>{},env=process.env}={}){
  const scope={board_id:`eq.${store.boardId}`};
+ const seen=createSeen(store);
  // Team-wide polls share the lab's tables under one fixed id.
  async function experiment(id){if(id==='team')return {id,title:'팀 투표'};const {board}=await store.snapshot();const found=board.experiments.find(e=>e.id===id);if(!found)throw new HttpError(404,'실험을 찾을 수 없어요.');return found;}
  // Only one person arranges the goals. Everyone else looks, and reports on the steps handed to them.
@@ -34,13 +36,13 @@ export function createPlanning(store,{tell=async()=>{},env=process.env}={}){
   if(item.owner_id!==user.id&&!await manages(user))throw new HttpError(403,'내가 맡은 일만 먼저로 고정할 수 있어요.');
   const order=await readOrder(),first=(order.first||[]).filter(id=>id!==item.id);if(b.on===true)first.push(item.id);await writeOrder(user,{...order,first:first.slice(-100)});return {ok:true};
  }
- async function list(user){const [items,members,profiles,notes,order]=await Promise.all([store.rows('plan_items',{...scope,order:'created_at.asc',limit:1000}),store.rows('members',{enabled:'eq.true',select:'id,username',order:'created_at.asc'}),store.rows('profiles',{...scope,select:'user_id,display_name'}),recentNotes(),readOrder()]);const canManage=user?await manages(user):false;return {items,notes,order,canManage,members:members.map(m=>({id:m.id,name:profiles.find(p=>p.user_id===m.id)?.display_name||m.username})),limitReached:items.length===1000,timeZone:'Asia/Seoul'};}
+ async function list(user){const [rows,members,profiles,notes,order,marks]=await Promise.all([store.rows('plan_items',{...scope,order:'created_at.asc',limit:1000}),store.rows('members',{enabled:'eq.true',select:'id,username',order:'created_at.asc'}),store.rows('profiles',{...scope,select:'user_id,display_name'}),recentNotes(),readOrder(),user?seen.all().catch(()=>null):null]);const canManage=user?await manages(user):false;const items=marks?rows.map(i=>i.created_by===user.id&&i.owner_id&&i.owner_id!==user.id?{...i,seen:marks.who(i.id)}:i):rows;return {items,notes,order,canManage,members:members.map(m=>({id:m.id,name:profiles.find(p=>p.user_id===m.id)?.display_name||m.username})),limitReached:items.length===1000,timeZone:'Asia/Seoul'};}
  // The board still opens if cloud/tasks.sql has not been applied yet.
- async function recentNotes(){try{return await store.rows('plan_notes',{...scope,select:'item_id,author_id,kind,created_at',order:'created_at.desc',limit:1000});}catch(error){if(error instanceof HttpError)return [];throw error;}}
+ async function recentNotes(){try{return await store.rows('plan_notes',{...scope,select:'id,item_id,author_id,kind,created_at',order:'created_at.desc',limit:1000});}catch(error){if(error instanceof HttpError)return [];throw error;}}
  // A phone that cannot be reached must never undo or block the saved change.
  async function inform(user,ids,item,action,tag){
   const to=[...new Set(ids)].filter(id=>id&&id!==user.id);if(!to.length)return;
-  try{const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});await tell(to,{title:`${profile?.display_name||user.username}님이 ${action}`,body:item.title,url:item.path||'/#todos/'+item.id,tag});}catch(error){console.error('Task notification failed',error?.status||error?.name);}
+  try{const profile=await store.first('profiles',{...scope,user_id:`eq.${user.id}`,select:'display_name'});await tell(to,{by:user.id,only:item.only===true,title:`${profile?.display_name||user.username}님이 ${action}`,body:item.title,url:item.path||'/#todos/'+item.id,tag});}catch(error){console.error('Task notification failed',error?.status||error?.name);}
  }
  // A file handed over with a note is stored under the id of its note, so no extra column is needed.
  async function notes(id){
@@ -114,8 +116,8 @@ export function createPlanning(store,{tell=async()=>{},env=process.env}={}){
  async function discussion(user,experimentId){
   const item=await experiment(experimentId);
   const [polls,feedback]=await Promise.all([store.rows('polls',{...scope,experiment_id:`eq.${item.id}`,order:'created_at.desc',limit:100}),store.rows('anonymous_feedback',{...scope,experiment_id:`eq.${item.id}`,select:'id,body',order:'id.asc',limit:500})]);
-  const votes=polls.length?await store.rows('votes',{poll_id:`in.(${polls.map(p=>p.id).join(',')})`,select:'poll_id,user_id,choice'}):[],notes=item.id==='team'?await pollNotes(store,polls.map(p=>p.id)):new Map();
-  return {experiment:{id:item.id,title:item.title},polls:polls.map(p=>{const ownVotes=votes.filter(v=>v.poll_id===p.id);return {id:p.id,question:p.question,createdAt:p.created_at,options:p.options,endsAt:p.ends_at,closed:p.closed||Boolean(p.ends_at&&Date.parse(p.ends_at)<=Date.now()),version:p.version,canClose:p.created_by===user.id,createdBy:p.created_by,to:notes.get(p.id)?.to||null,sample:notes.get(p.id)?.sample===true,voters:ownVotes.map(v=>v.user_id),total:ownVotes.length,counts:p.options.map((_,i)=>ownVotes.filter(v=>v.choice===i).length),myChoice:ownVotes.find(v=>v.user_id===user.id)?.choice??null};}),feedback,feedbackLimitReached:feedback.length===500};
+  const votes=polls.length?await store.rows('votes',{poll_id:`in.(${polls.map(p=>p.id).join(',')})`,select:'poll_id,user_id,choice'}):[],[notes,marks]=item.id==='team'?await Promise.all([pollNotes(store,polls.map(p=>p.id)),createSeen(store).all().catch(()=>null)]):[new Map(),null];
+  return {experiment:{id:item.id,title:item.title},polls:polls.map(p=>{const ownVotes=votes.filter(v=>v.poll_id===p.id);return {id:p.id,question:p.question,createdAt:p.created_at,options:p.options,endsAt:p.ends_at,closed:p.closed||Boolean(p.ends_at&&Date.parse(p.ends_at)<=Date.now()),version:p.version,canClose:p.created_by===user.id,createdBy:p.created_by,...(p.created_by===user.id?{seen:marks?.who(p.id)||{}}:{}),to:notes.get(p.id)?.to||null,sample:notes.get(p.id)?.sample===true,voters:ownVotes.map(v=>v.user_id),total:ownVotes.length,counts:p.options.map((_,i)=>ownVotes.filter(v=>v.choice===i).length),myChoice:ownVotes.find(v=>v.user_id===user.id)?.choice??null};}),feedback,feedbackLimitReached:feedback.length===500};
  }
  async function createPoll(user,b){
   await experiment(b.experimentId);const id=uuid(b.id),question=text(b.question,200,true);
@@ -127,13 +129,16 @@ export function createPlanning(store,{tell=async()=>{},env=process.env}={}){
   if(to)await store.rest('workboard_chat',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=minimal',body:{id,board_id:store.boardId,channel:POSTS,room_id:null,user_id:user.id,author:user.username,text:'',reply_to:null,attachments:[{kind:'poll',to}]}});
   const rows=await store.rest('workboard_polls',{on_conflict:'id'},{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{id,board_id:store.boardId,experiment_id:b.experimentId,question,options,ends_at:endsAt,created_by:user.id}});
   if(!rows.length){const old=await store.first('polls',{...scope,id:`eq.${id}`});if(!old||old.created_by!==user.id||old.experiment_id!==b.experimentId||old.question!==question||JSON.stringify(old.options)!==JSON.stringify(options)||(old.ends_at?Date.parse(old.ends_at):null)!==(endsAt?Date.parse(endsAt):null))throw new HttpError(409,'다른 요청에 사용된 투표 ID예요.');}
-  else if(b.experimentId==='team')await inform(user,to||members.map(m=>m.id),{title:question,path:'/#todos/vote/'+id},'투표를 만들었어요','poll-'+id);
+  else if(b.experimentId==='team')await inform(user,to||members.map(m=>m.id),{title:question,path:'/#todos/vote/'+id,only:Boolean(to)},'투표를 만들었어요','poll-'+id);
   return {ok:true,id};
  }
  async function vote(user,b){
   if(b.choice!==null&&!Number.isInteger(b.choice))throw new HttpError(400,'투표할 선택지를 골라주세요.');
+  const before=b.choice===null?true:await store.first('votes',{poll_id:`eq.${uuid(b.pollId)}`,user_id:`eq.${user.id}`});
   const result=await store.rpc('workboard_cast_vote',{p_board:store.boardId,p_poll:uuid(b.pollId),p_user:user.id,p_choice:b.choice});
-  if(result.error)throw new HttpError(result.error==='missing'?404:409,({closed:'마감된 투표예요.',choice:'선택지를 다시 확인해주세요.',missing:'투표를 찾을 수 없어요.'})[result.error]);return result;
+  if(result.error)throw new HttpError(result.error==='missing'?404:409,({closed:'마감된 투표예요.',choice:'선택지를 다시 확인해주세요.',missing:'투표를 찾을 수 없어요.'})[result.error]);
+  if(!before){const poll=await store.first('polls',{...scope,id:`eq.${b.pollId}`});if(poll?.experiment_id==='team'){const [votes,notes]=await Promise.all([store.rows('votes',{poll_id:`eq.${poll.id}`,select:'user_id'}),pollNotes(store,[poll.id])]);await hear(store,tell,user,{id:poll.id,author:poll.created_by,title:poll.question,to:notes.get(poll.id)?.to},'투표했어요','',votes.map(v=>v.user_id));}}
+  return result;
  }
  async function closePoll(user,b){const rows=await store.patch('polls',{...scope,id:`eq.${uuid(b.pollId)}`,created_by:`eq.${user.id}`,version:`eq.${version(b.expectedVersion)}`},{closed:true,version:b.expectedVersion+1});if(!rows.length)throw new HttpError(409,'투표를 만든 사람만 마감할 수 있어요. 최신 내용을 확인해주세요.');return {ok:true};}
  async function feedback(user,b){

@@ -8,6 +8,7 @@ export const fileView=f=>f?`<div class="result-file">${isPicture(f)?`<button typ
 export const resultsView=notes=>{const list=notes.filter(n=>n.kind==='result');return list.length?`<section class="step-results"><h4>결과</h4>${list.map(n=>`<div><p>${esc(n.body)} <span>${esc(n.author)}</span></p>${fileView(n.file)}${n.document?`<details><summary>글로 된 결과 보기</summary><p>${esc(n.document)}</p></details>`:''}${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">링크 열기 ↗</a>`:''}</div>`).join('')}</section>`:'';};
 // Links to a private file last five minutes, so they are asked for when needed.
 async function linkOf(id){const old=links.get(id);if(old&&Date.now()-old.at<240000)return old;const got={...await teamApi('meetings/download?id='+id),at:Date.now()};links.set(id,got);return got;}
+export const pictureLink=async id=>(await linkOf(id)).url;
 export function showPictures(root){for(const img of root.querySelectorAll('img[data-picture]:not([src])'))linkOf(img.dataset.picture).then(l=>{img.src=l.url;}).catch(()=>{img.closest('.result-picture')?.remove();});}
 export async function downloadFile(id){const l=await linkOf(id),url=new URL(l.url);url.searchParams.set('download',l.name);const a=document.createElement('a');a.href=url.href;a.download=l.name;a.rel='noopener';document.body.append(a);a.click();a.remove();}
 export async function fileBytes(id){const r=await fetch((await linkOf(id)).url);if(!r.ok)throw new Error('파일을 가져오지 못했어요. 다시 눌러주세요.');return new Uint8Array(await r.arrayBuffer());}
